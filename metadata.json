@@ -1,0 +1,6 @@
+{
+  "name": "WhatsApp Order Confirmation",
+  "description": "Manage COD and online store orders, parse customer messages, send one-click WhatsApp confirmation and dispatch updates, customize Roman Urdu/English/Urdu templates, and print order slips.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

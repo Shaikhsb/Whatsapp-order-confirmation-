@@ -1,0 +1,197 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation blueprint: ShopConfig
+    function isValidShopConfig(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'shopName', 'shopPhone', 'countryCode', 'currency',
+          'defaultDeliveryFee', 'orderPrefix', 'nextOrderSeq', 'defaultMsgLang',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'shopName', 'shopPhone', 'countryCode', 'currency',
+          'defaultDeliveryFee', 'orderPrefix', 'nextOrderSeq', 'defaultMsgLang',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120
+        && data.shopPhone is string && data.shopPhone.size() <= 32
+        && data.countryCode is string && data.countryCode.matches('^[0-9]{1,5}$')
+        && data.currency in ['PKR', 'INR', 'USD', 'AED', 'SAR', 'GBP', 'EUR']
+        && data.defaultDeliveryFee is number && data.defaultDeliveryFee >= 0 && data.defaultDeliveryFee <= 1000000
+        && data.orderPrefix is string && data.orderPrefix.size() <= 16
+        && data.nextOrderSeq is number && data.nextOrderSeq >= 1 && data.nextOrderSeq <= 100000000
+        && data.defaultMsgLang in ['roman', 'english', 'urdu']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: OrderItem & Order
+    function isValidOrderItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'qty', 'price'])
+        && item.keys().hasOnly(['id', 'name', 'qty', 'price'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 64
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 150
+        && item.qty is number && item.qty >= 1 && item.qty <= 10000
+        && item.price is number && item.price >= 0 && item.price <= 100000000;
+    }
+
+    function isValidOrder(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'orderNumber', 'customerName', 'phone', 'city', 'address',
+          'items', 'deliveryFee', 'discount', 'paymentMethod', 'paymentStatus',
+          'status', 'courier', 'trackingNumber', 'notes', 'date', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orderNumber', 'customerName', 'phone', 'city', 'address',
+          'items', 'deliveryFee', 'discount', 'paymentMethod', 'paymentStatus',
+          'status', 'courier', 'trackingNumber', 'notes', 'date', 'lastMessagedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 40
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.phone is string && data.phone.size() <= 32
+        && data.city is string && data.city.size() <= 80
+        && data.address is string && data.address.size() <= 500
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+        && isValidOrderItem(data.items[0])
+        && data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 1000000
+        && data.discount is number && data.discount >= 0 && data.discount <= 100000000
+        && data.paymentMethod in ['COD', 'Bank Transfer', 'EasyPaisa / JazzCash', 'Paid Online']
+        && data.paymentStatus in ['Unpaid', 'Paid']
+        && data.status in ['pending', 'sent', 'confirmed', 'packed', 'dispatched', 'delivered', 'cancelled']
+        && data.courier is string && data.courier.size() <= 60
+        && data.trackingNumber is string && data.trackingNumber.size() <= 80
+        && data.notes is string && data.notes.size() <= 1000
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (!('lastMessagedAt' in data) || (data.lastMessagedAt is number && data.lastMessagedAt >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: MessageTemplate
+    function isValidTemplate(data, userId, templateKey) {
+      return data.keys().hasAll(['ownerId', 'key', 'roman', 'english', 'urdu', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'key', 'roman', 'english', 'urdu', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId
+        && data.key is string && data.key == templateKey
+        && data.key in ['confirmation', 'reminder', 'dispatched', 'out_for_delivery', 'delivered', 'cancelled']
+        && data.roman is string && data.roman.size() <= 2000
+        && data.english is string && data.english.size() <= 2000
+        && data.urdu is string && data.urdu.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Owner shop configuration (private PII boundary)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidShopConfig(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidShopConfig(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'shopName', 'shopPhone', 'countryCode', 'currency',
+          'defaultDeliveryFee', 'orderPrefix', 'nextOrderSeq', 'defaultMsgLang',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Private orders subcollection
+      match /orders/{orderId} {
+        allow get: if isValidId(userId) && isValidId(orderId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(orderId)
+          && isOwner(userId)
+          && isValidOrder(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(orderId)
+          && isOwner(userId)
+          && isValidOrder(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'orderNumber', 'customerName', 'phone', 'city', 'address',
+              'items', 'deliveryFee', 'discount', 'paymentMethod', 'paymentStatus',
+              'status', 'courier', 'trackingNumber', 'notes', 'date',
+              'lastMessagedAt', 'updatedAt'
+            ])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagedAt', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastMessagedAt', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(orderId) && isOwner(userId);
+      }
+
+      // Private WhatsApp message templates subcollection
+      match /templates/{templateKey} {
+        allow get: if isValidId(userId) && isValidId(templateKey) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(templateKey)
+          && isOwner(userId)
+          && isValidTemplate(incoming(), userId, templateKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(templateKey)
+          && isOwner(userId)
+          && isValidTemplate(incoming(), userId, templateKey)
+          && incoming().ownerId == existing().ownerId
+          && incoming().key == existing().key
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'roman', 'english', 'urdu', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(templateKey) && isOwner(userId);
+      }
+    }
+  }
+}

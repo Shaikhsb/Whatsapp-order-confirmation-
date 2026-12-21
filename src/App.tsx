@@ -1,0 +1,728 @@
+import { useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  ClipboardPaste,
+  FileText,
+  Menu,
+  MessageCircle,
+  Moon,
+  PackageCheck,
+  Plus,
+  Settings,
+  Sun,
+  X,
+} from 'lucide-react';
+import {
+  DEFAULT_SETTINGS,
+  calcOrderTotal,
+  type MsgLang,
+  type NavView,
+  type Order,
+  type OrderStatus,
+  type ShopSettings,
+  type TemplateKey,
+  type TemplateStore,
+  type UiLang,
+} from './types';
+import { DEFAULT_TEMPLATES } from './lib/templates';
+import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
+import {
+  createCloudOrder,
+  deleteCloudOrder,
+  fetchUserOrders,
+  fetchUserShopConfig,
+  fetchUserTemplates,
+  markCloudOrderMessaged,
+  saveUserShopConfig,
+  saveUserTemplate,
+  updateCloudOrder,
+  updateCloudOrderStatus,
+} from './lib/firestoreStore';
+import { getTodayIso, t } from './lib/i18n';
+import type { ParsedOrderDraft } from './lib/parser';
+import { OrdersDashboard } from './components/OrdersDashboard';
+import { WhatsAppDrawer } from './components/WhatsAppDrawer';
+import { OrderModal } from './components/OrderModal';
+import { SlipModal } from './components/SlipModal';
+import { PasteParser } from './components/PasteParser';
+import { TemplatesView } from './components/TemplatesView';
+import { SettingsView } from './components/SettingsView';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+
+const THEME_KEY = 'wa_order_theme';
+
+function cloneDefaultTemplates(): TemplateStore {
+  return {
+    confirmation: { ...DEFAULT_TEMPLATES.confirmation },
+    reminder: { ...DEFAULT_TEMPLATES.reminder },
+    dispatched: { ...DEFAULT_TEMPLATES.dispatched },
+    out_for_delivery: { ...DEFAULT_TEMPLATES.out_for_delivery },
+    delivered: { ...DEFAULT_TEMPLATES.delivered },
+    cancelled: { ...DEFAULT_TEMPLATES.cancelled },
+  };
+}
+
+export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState('');
+
+  const [loadingData, setLoadingData] = useState(false);
+  const [view, setView] = useState<NavView>('orders');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const uiLang: UiLang = 'en';
+
+  const [dark, setDark] = useState<boolean>(() => {
+    return localStorage.getItem(THEME_KEY) === 'dark';
+  });
+
+  const [settings, setSettings] = useState<ShopSettings>(DEFAULT_SETTINGS);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [templates, setTemplates] = useState<TemplateStore>(cloneDefaultTemplates);
+
+  const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+  const [prefillDraft, setPrefillDraft] = useState<ParsedOrderDraft | null>(null);
+
+  const [waOrder, setWaOrder] = useState<Order | null>(null);
+  const [waTemplate, setWaTemplate] = useState<TemplateKey>('confirmation');
+  const [slipOrder, setSlipOrder] = useState<Order | null>(null);
+
+  const [toast, setToast] = useState<string | null>(null);
+
+  const notify = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 2600);
+  };
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
+    localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
+  }, [dark]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('view') === 'parser') {
+      setView('parser');
+    } else if (params.get('action') === 'new-order') {
+      setOrderModalOpen(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !user) {
+      setOrders([]);
+      setSettings(DEFAULT_SETTINGS);
+      setTemplates(cloneDefaultTemplates());
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingData(true);
+    Promise.all([
+      fetchUserShopConfig(user.uid),
+      fetchUserOrders(user.uid),
+      fetchUserTemplates(user.uid),
+    ])
+      .then(([cfg, loadedOrders, loadedTemplates]) => {
+        if (cancelled) return;
+        setSettings(cfg);
+        setOrders(loadedOrders);
+        setTemplates(loadedTemplates);
+      })
+      .catch((err) => {
+        console.error(err);
+        if (!cancelled) {
+          notify(t(uiLang, 'Could not load cloud data.', 'Data load karne mein masla aaya.'));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingData(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
+
+  const handleSignIn = async () => {
+    setSigningIn(true);
+    setAuthError('');
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-in cancelled.';
+      if (!msg.includes('popup-closed')) {
+        setAuthError(t(uiLang, 'Could not sign in with Google. Please try again.', 'Google login nahi ho saka. Dobara koshish karain.'));
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSaveOrder = async (order: Order, isNew: boolean, openWhatsApp: boolean) => {
+    if (!user) return;
+    setOrderModalOpen(false);
+    setEditingOrder(null);
+    setPrefillDraft(null);
+
+    if (isNew) {
+      setOrders((prev) => [order, ...prev]);
+      const nextSettings = { ...settings, nextOrderSeq: settings.nextOrderSeq + 1 };
+      setSettings(nextSettings);
+      await createCloudOrder(user.uid, order);
+      await saveUserShopConfig(user.uid, nextSettings);
+      notify(t(uiLang, `Order #${order.orderNumber} saved.`, `Order #${order.orderNumber} mehfooz ho gaya.`));
+    } else {
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? order : o)));
+      await updateCloudOrder(user.uid, order);
+      notify(t(uiLang, `Order #${order.orderNumber} updated.`, `Order #${order.orderNumber} update ho gaya.`));
+    }
+
+    if (openWhatsApp) {
+      setWaOrder(order);
+      setWaTemplate('confirmation');
+    } else {
+      setView('orders');
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string) => {
+    if (!user) return;
+    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    await deleteCloudOrder(user.uid, orderId);
+    notify(t(uiLang, 'Order deleted.', 'Order delete ho gaya.'));
+  };
+
+  const handleStatusChange = async (orderId: string, status: OrderStatus) => {
+    if (!user) return;
+    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status } : o)));
+    setWaOrder((prev) => (prev && prev.id === orderId ? { ...prev, status } : prev));
+    await updateCloudOrderStatus(user.uid, orderId, status);
+  };
+
+  const handleMarkMessaged = async (orderId: string) => {
+    if (!user) return;
+    const now = Date.now();
+    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, lastMessagedAt: now } : o)));
+    await markCloudOrderMessaged(user.uid, orderId, now);
+  };
+
+  const handleSaveTemplate = async (key: TemplateKey, values: Record<MsgLang, string>) => {
+    if (!user) return;
+    setTemplates((prev) => ({ ...prev, [key]: values }));
+    await saveUserTemplate(user.uid, key, values);
+    notify(t(uiLang, 'Template saved.', 'Template save ho gaya.'));
+  };
+
+  const handleSaveSettings = async (next: ShopSettings) => {
+    if (!user) return;
+    setSettings(next);
+    await saveUserShopConfig(user.uid, next);
+    notify(t(uiLang, 'Settings saved.', 'Settings save ho gayin.'));
+  };
+
+  const handleLoadSamples = async () => {
+    if (!user) return;
+    const today = getTodayIso();
+    const baseSeq = settings.nextOrderSeq;
+    const samples: Order[] = [
+      {
+        id: `ord_sample_${Date.now()}_1`,
+        orderNumber: `${settings.orderPrefix}${baseSeq}`,
+        customerName: 'Ayesha Khan',
+        phone: '0300-4521890',
+        city: 'Lahore',
+        address: 'House 14, Street 6, Gulberg III',
+        items: [{ id: 'it_s1', name: 'Embroidered Lawn Suit (M)', qty: 1, price: 3200 }],
+        deliveryFee: settings.defaultDeliveryFee,
+        discount: 0,
+        paymentMethod: 'COD',
+        paymentStatus: 'Unpaid',
+        status: 'pending',
+        courier: '',
+        trackingNumber: '',
+        notes: 'Call before delivery',
+        date: today,
+        createdAt: Date.now() - 3600000,
+      },
+      {
+        id: `ord_sample_${Date.now()}_2`,
+        orderNumber: `${settings.orderPrefix}${baseSeq + 1}`,
+        customerName: 'Usman Siddiqui',
+        phone: '0321-7782341',
+        city: 'Karachi',
+        address: 'Flat 3B, Block 5, Clifton',
+        items: [{ id: 'it_s2', name: 'Leather Crossbody Bag', qty: 2, price: 2100 }],
+        deliveryFee: settings.defaultDeliveryFee,
+        discount: 200,
+        paymentMethod: 'COD',
+        paymentStatus: 'Unpaid',
+        status: 'confirmed',
+        courier: 'TCS',
+        trackingNumber: '7741298012',
+        notes: '',
+        date: today,
+        createdAt: Date.now() - 7200000,
+      },
+      {
+        id: `ord_sample_${Date.now()}_3`,
+        orderNumber: `${settings.orderPrefix}${baseSeq + 2}`,
+        customerName: 'Hina Malik',
+        phone: '0333-9012456',
+        city: 'Islamabad',
+        address: 'House 22, Street 11, Sector F-10/2',
+        items: [{ id: 'it_s3', name: 'Cotton Co-ord Set (S)', qty: 1, price: 2850 }],
+        deliveryFee: 0,
+        discount: 0,
+        paymentMethod: 'EasyPaisa / JazzCash',
+        paymentStatus: 'Paid',
+        status: 'dispatched',
+        courier: 'PostEx',
+        trackingNumber: 'PX-8840213',
+        notes: 'Gift wrap requested',
+        date: today,
+        createdAt: Date.now() - 10800000,
+      },
+    ];
+    setOrders(samples);
+    const nextSettings = { ...settings, nextOrderSeq: baseSeq + 3 };
+    setSettings(nextSettings);
+    await Promise.all([
+      ...samples.map((s) => createCloudOrder(user.uid, s)),
+      saveUserShopConfig(user.uid, nextSettings),
+    ]);
+    notify(t(uiLang, '3 sample orders added.', '3 sample orders add ho gaye.'));
+  };
+
+  const handleExportCsv = () => {
+    if (orders.length === 0) {
+      notify(t(uiLang, 'No orders to export yet.', 'Export karne ke liye koi order nahi.'));
+      return;
+    }
+    const headers = [
+      'Order #',
+      'Date',
+      'Customer',
+      'Phone',
+      'City',
+      'Address',
+      'Items',
+      `Total (${settings.currency})`,
+      'Payment Method',
+      'Payment Status',
+      'Order Status',
+      'Courier',
+      'Tracking #',
+    ];
+    const rows = orders.map((o) => [
+      o.orderNumber,
+      o.date,
+      `"${o.customerName.replace(/"/g, '""')}"`,
+      `"${o.phone}"`,
+      `"${o.city.replace(/"/g, '""')}"`,
+      `"${o.address.replace(/"/g, '""')}"`,
+      `"${o.items.map((i) => `${i.qty}x ${i.name}`).join('; ').replace(/"/g, '""')}"`,
+      calcOrderTotal(o),
+      o.paymentMethod,
+      o.paymentStatus,
+      o.status,
+      o.courier,
+      o.trackingNumber,
+    ]);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `whatsapp-orders-${getTodayIso()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify(t(uiLang, 'CSV downloaded.', 'CSV download ho gayi.'));
+  };
+
+  const handleExportBackup = () => {
+    const payload = JSON.stringify({ settings, orders, templates }, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `whatsapp-order-backup-${getTodayIso()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify(t(uiLang, 'Backup downloaded.', 'Backup download ho gaya.'));
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F6F8F7] dark:bg-[#0B0F14]">
+        <div className="text-sm text-slate-500 dark:text-slate-400">
+          {t(uiLang, 'Loading workspace...', 'App load ho rahi hai...')}
+        </div>
+      </div>
+    );
+  }
+
+  // Sign-In Screen (Clean, trustworthy, zero clutter)
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-[#F6F8F7] dark:bg-[#0B0F14] flex flex-col">
+        <header className="px-6 py-4 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111820]">
+          <span className="font-display font-semibold text-base text-slate-900 dark:text-slate-100 whitespace-nowrap">
+            WhatsApp Order Confirmation
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
+            <button
+              onClick={() => setDark((d) => !d)}
+              aria-label="Toggle theme"
+              className="p-2 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-6">
+          <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
+            <div className="md:col-span-7 space-y-5">
+              <div className="w-11 h-11 rounded-xl bg-emerald-700 text-white flex items-center justify-center">
+                <MessageCircle className="w-5 h-5" />
+              </div>
+              <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 text-balance leading-tight">
+                {t(
+                  uiLang,
+                  'Confirm COD orders on WhatsApp in one tap.',
+                  'Har order ko ek click mein WhatsApp par confirm karain.'
+                )}
+              </h1>
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed max-w-xl">
+                {t(
+                  uiLang,
+                  'Built for daily online sellers and home businesses. Paste raw customer DMs, keep every order synced safely to the cloud, send English WhatsApp updates, and print QR-coded COD slips.',
+                  'Online sellers aur dukandaaron ke liye rozana ka asaan tool. Customer ka message paste karain, orders cloud mein mehfooz rakhain, Roman Urdu/English/Urdu templates bhein aur slip print karain.'
+                )}
+              </p>
+
+              <div className="pt-2 space-y-3">
+                <button
+                  onClick={handleSignIn}
+                  disabled={signingIn}
+                  className="inline-flex items-center justify-center gap-3 px-6 py-3 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors disabled:opacity-60"
+                >
+                  <span>
+                    {signingIn
+                      ? t(uiLang, 'Signing in...', 'Login ho raha hai...')
+                      : t(uiLang, 'Continue with Google', 'Google se Login Karain')}
+                  </span>
+                </button>
+                {authError && (
+                  <p className="text-xs text-red-700 dark:text-red-400">{authError}</p>
+                )}
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t(
+                    uiLang,
+                    'Your orders and customer numbers remain strictly private to your account.',
+                    'Aapke orders aur customer numbers sirf aapke account mein mehfooz rehte hain.'
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="md:col-span-5 bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {t(uiLang, 'Sample WhatsApp Confirmation', 'WhatsApp Confirmation Preview')}
+              </p>
+              <div className="p-4 rounded-xl bg-[#ECFDF5] dark:bg-[#0D1E18] border border-emerald-200 dark:border-emerald-900/60 text-xs leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-wrap">
+                {`Hello Ayesha Khan,
+Thank you for ordering from *My Online Store*!
+
+*Order Summary (#ORD-1001)*
+• 1× Embroidered Lawn Suit — Rs 3,200
+
+Subtotal: Rs 3,200
+Delivery: Rs 250
+*Total (COD): Rs 3,450*
+
+*Shipping Address:*
+House 14, Gulberg III, Lahore
+
+Please reply *YES* to confirm your order and address so we can dispatch your parcel right away. Thank you!`}
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <footer className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-center gap-4 text-xs text-slate-500 dark:text-slate-400">
+          <span>WhatsApp Order Confirmation</span>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/privacy.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-emerald-700 dark:hover:text-emerald-400 underline-offset-2 hover:underline"
+          >
+            Privacy Policy
+          </a>
+        </footer>
+
+        <OfflineIndicator />
+      </div>
+    );
+  }
+
+  const navItems: { id: NavView; icon: typeof PackageCheck; en: string; ur: string }[] = [
+    { id: 'orders', icon: PackageCheck, en: 'Orders', ur: 'Tamam Orders' },
+    { id: 'parser', icon: ClipboardPaste, en: 'Paste Order', ur: 'Paste Order' },
+    { id: 'templates', icon: FileText, en: 'Templates', ur: 'Templates' },
+    { id: 'settings', icon: Settings, en: 'Settings', ur: 'Settings' },
+  ];
+
+  const activeNavMeta = navItems.find((n) => n.id === view)!;
+
+  return (
+    <div className="min-h-screen flex bg-[#F6F8F7] dark:bg-[#0B0F14] text-slate-900 dark:text-slate-100">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-[264px] shrink-0 bg-white dark:bg-[#111820] border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between transition-transform duration-200 lg:translate-x-0 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex flex-col flex-1 min-h-0">
+          <div className="h-16 px-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+            <button
+              onClick={() => {
+                setView('orders');
+                setMobileMenuOpen(false);
+              }}
+              className="text-left font-display font-semibold text-sm text-slate-900 dark:text-slate-100 leading-tight"
+            >
+              WhatsApp Order Confirmation
+            </button>
+            <button
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Close menu"
+              className="lg:hidden p-1.5 text-slate-400 hover:text-slate-700"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = view === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setView(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{t(uiLang, item.en, item.ur)}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Bottom Controls */}
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <PWAInstallButton variant="solid" className="w-full py-2" />
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 px-1">
+              <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                {settings.shopName}
+              </div>
+              <a
+                href="/privacy.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400"
+              >
+                Privacy Policy
+              </a>
+            </div>
+            <button
+              onClick={() => setDark((d) => !d)}
+              aria-label="Toggle theme"
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+            >
+              {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-30 h-16 px-4 sm:px-8 bg-white/95 dark:bg-[#111820]/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open menu"
+              className="lg:hidden p-2 -ml-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="text-sm text-slate-500 dark:text-slate-400 truncate">
+              <span className="hidden sm:inline">{settings.shopName}</span>
+              <span className="hidden sm:inline mx-2">/</span>
+              <span className="font-medium text-slate-900 dark:text-slate-100">
+                {t(uiLang, activeNavMeta.en, activeNavMeta.ur)}
+              </span>
+            </div>
+          </div>
+
+          <button
+            onClick={() => {
+              setEditingOrder(null);
+              setPrefillDraft(null);
+              setOrderModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{t(uiLang, 'New Order', 'Naya Order')}</span>
+          </button>
+        </header>
+
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 py-6 sm:px-8 sm:py-8">
+          {loadingData ? (
+            <div className="py-20 text-center text-sm text-slate-500 dark:text-slate-400">
+              {t(uiLang, 'Syncing your orders...', 'Aapke orders load ho rahe hain...')}
+            </div>
+          ) : view === 'orders' ? (
+            <OrdersDashboard
+              uiLang={uiLang}
+              orders={orders}
+              settings={settings}
+              onNewOrder={() => {
+                setEditingOrder(null);
+                setPrefillDraft(null);
+                setOrderModalOpen(true);
+              }}
+              onOpenParser={() => setView('parser')}
+              onEditOrder={(order) => {
+                setEditingOrder(order);
+                setPrefillDraft(null);
+                setOrderModalOpen(true);
+              }}
+              onDeleteOrder={handleDeleteOrder}
+              onStatusChange={handleStatusChange}
+              onSendWhatsApp={(order, tpl) => {
+                setWaOrder(order);
+                setWaTemplate(tpl);
+              }}
+              onPrintSlip={(order) => setSlipOrder(order)}
+              onLoadSamples={handleLoadSamples}
+              onExportCsv={handleExportCsv}
+            />
+          ) : view === 'parser' ? (
+            <PasteParser
+              uiLang={uiLang}
+              onUseDraft={(draft) => {
+                setEditingOrder(null);
+                setPrefillDraft(draft);
+                setOrderModalOpen(true);
+              }}
+            />
+          ) : view === 'templates' ? (
+            <TemplatesView
+              uiLang={uiLang}
+              templates={templates}
+              settings={settings}
+              onSaveTemplate={handleSaveTemplate}
+            />
+          ) : (
+            <SettingsView
+              uiLang={uiLang}
+              settings={settings}
+              userEmail={user.email}
+              onSaveSettings={handleSaveSettings}
+              onExportCsv={handleExportCsv}
+              onExportBackup={handleExportBackup}
+              onSignOut={() => void signOutUser()}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Modals & Drawers */}
+      {orderModalOpen && (
+        <OrderModal
+          uiLang={uiLang}
+          settings={settings}
+          editingOrder={editingOrder}
+          prefillDraft={prefillDraft}
+          onClose={() => {
+            setOrderModalOpen(false);
+            setEditingOrder(null);
+            setPrefillDraft(null);
+          }}
+          onSave={handleSaveOrder}
+        />
+      )}
+
+      {waOrder && (
+        <WhatsAppDrawer
+          uiLang={uiLang}
+          order={waOrder}
+          initialTemplate={waTemplate}
+          templates={templates}
+          settings={settings}
+          onClose={() => setWaOrder(null)}
+          onStatusChange={handleStatusChange}
+          onMarkMessaged={handleMarkMessaged}
+          notify={notify}
+        />
+      )}
+
+      {slipOrder && (
+        <SlipModal
+          uiLang={uiLang}
+          order={slipOrder}
+          settings={settings}
+          onClose={() => setSlipOrder(null)}
+        />
+      )}
+
+      {/* Subtle Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-[60] px-4 py-2.5 text-sm font-medium rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-lg">
+          {toast}
+        </div>
+      )}
+
+      <OfflineIndicator />
+    </div>
+  );
+}

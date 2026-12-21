@@ -1,0 +1,561 @@
+import { useMemo, useState } from 'react';
+import {
+  ClipboardPaste,
+  Download,
+  MessageCircle,
+  Pencil,
+  Plus,
+  Printer,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  ORDER_STATUS_META,
+  calcOrderTotal,
+  type Order,
+  type OrderStatus,
+  type ShopSettings,
+  type TemplateKey,
+  type UiLang,
+} from '../types';
+import { formatCurrencyAmount } from '../lib/templates';
+import { t } from '../lib/i18n';
+
+interface OrdersDashboardProps {
+  uiLang: UiLang;
+  orders: Order[];
+  settings: ShopSettings;
+  onNewOrder: () => void;
+  onOpenParser: () => void;
+  onEditOrder: (order: Order) => void;
+  onDeleteOrder: (id: string) => void;
+  onStatusChange: (id: string, status: OrderStatus) => void;
+  onSendWhatsApp: (order: Order, defaultTemplate: TemplateKey) => void;
+  onPrintSlip: (order: Order) => void;
+  onLoadSamples: () => void;
+  onExportCsv: () => void;
+}
+
+const STATUS_ORDER: ('all' | OrderStatus)[] = [
+  'all',
+  'pending',
+  'sent',
+  'confirmed',
+  'packed',
+  'dispatched',
+  'delivered',
+  'cancelled',
+];
+
+function getSuggestedTemplate(status: OrderStatus): TemplateKey {
+  if (status === 'pending') return 'confirmation';
+  if (status === 'sent') return 'reminder';
+  if (status === 'confirmed' || status === 'packed') return 'dispatched';
+  if (status === 'dispatched') return 'out_for_delivery';
+  if (status === 'delivered') return 'delivered';
+  return 'cancelled';
+}
+
+export function OrdersDashboard({
+  uiLang,
+  orders,
+  settings,
+  onNewOrder,
+  onOpenParser,
+  onEditOrder,
+  onDeleteOrder,
+  onStatusChange,
+  onSendWhatsApp,
+  onPrintSlip,
+  onLoadSamples,
+  onExportCsv,
+}: OrdersDashboardProps) {
+  const [filter, setFilter] = useState<'all' | OrderStatus>('all');
+  const [query, setQuery] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const metrics = useMemo(() => {
+    let pending = 0;
+    let awaiting = 0;
+    let confirmed = 0;
+    let revenue = 0;
+
+    for (const o of orders) {
+      if (o.status !== 'cancelled') {
+        revenue += calcOrderTotal(o);
+      }
+      if (o.status === 'pending') pending++;
+      if (o.status === 'sent') awaiting++;
+      if (o.status === 'confirmed' || o.status === 'packed' || o.status === 'dispatched' || o.status === 'delivered') {
+        confirmed++;
+      }
+    }
+    return { total: orders.length, pending, awaiting, confirmed, revenue };
+  }, [orders]);
+
+  const countsByStatus = useMemo(() => {
+    const map: Record<string, number> = { all: orders.length };
+    for (const o of orders) {
+      map[o.status] = (map[o.status] || 0) + 1;
+    }
+    return map;
+  }, [orders]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return orders
+      .filter((o) => {
+        if (filter !== 'all' && o.status !== filter) return false;
+        if (!q) return true;
+        return (
+          o.orderNumber.toLowerCase().includes(q) ||
+          o.customerName.toLowerCase().includes(q) ||
+          o.phone.toLowerCase().includes(q) ||
+          o.city.toLowerCase().includes(q) ||
+          o.items.some((i) => i.name.toLowerCase().includes(q)) ||
+          o.trackingNumber.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }, [orders, filter, query]);
+
+  return (
+    <div className="space-y-6">
+      {/* Header Row */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+            {t(uiLang, 'Orders', 'Tamam Orders')}
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            {t(
+              uiLang,
+              'Confirm COD orders, share tracking updates, and print dispatch slips in seconds.',
+              'COD orders confirm karain, tracking bhein aur seconds mein slip print karain.'
+            )}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            onClick={onOpenParser}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-lg bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+          >
+            <ClipboardPaste className="w-4 h-4" />
+            <span>{t(uiLang, 'Paste Order', 'Paste kar ke Banain')}</span>
+          </button>
+
+          <button
+            onClick={onNewOrder}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{t(uiLang, 'New Order', 'Naya Order')}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl divide-y lg:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
+        <div className="p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t(uiLang, 'Total Orders', 'Kul Orders')}
+          </p>
+          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            {metrics.total}
+          </p>
+        </div>
+        <div className="p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t(uiLang, 'Pending / Unconfirmed', 'Confirm Baaqi')}
+          </p>
+          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-amber-700 dark:text-amber-400">
+            {metrics.pending}
+            {metrics.awaiting > 0 && (
+              <span className="ml-2 text-xs font-sans font-normal text-slate-500 dark:text-slate-400">
+                · {metrics.awaiting} {t(uiLang, 'sent', 'bheje')}
+              </span>
+            )}
+          </p>
+        </div>
+        <div className="p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t(uiLang, 'Confirmed & Active', 'Confirm / Rawana')}
+          </p>
+          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+            {metrics.confirmed}
+          </p>
+        </div>
+        <div className="p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t(uiLang, 'Active Order Value', 'Kul Raqam')}
+          </p>
+          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 truncate">
+            {formatCurrencyAmount(metrics.revenue, settings)}
+          </p>
+        </div>
+      </div>
+
+      {/* Filters & Search */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/80 rounded-lg overflow-x-auto">
+          {STATUS_ORDER.map((st) => {
+            const count = countsByStatus[st] || 0;
+            const label =
+              st === 'all'
+                ? t(uiLang, 'All', 'Sab')
+                : t(uiLang, ORDER_STATUS_META[st].en, ORDER_STATUS_META[st].ur);
+            return (
+              <button
+                key={st}
+                onClick={() => setFilter(st)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  filter === st
+                    ? 'bg-white dark:bg-[#111820] text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {label}
+                {count > 0 && (
+                  <span className="ml-1.5 font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 xl:w-64">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t(uiLang, 'Search order #, name, phone...', 'Order #, naam, phone...')}
+              className="w-full pl-9 pr-8 py-2 text-sm bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-emerald-600"
+            />
+            {query && (
+              <button
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {orders.length > 0 && (
+            <button
+              onClick={onExportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Empty State */}
+      {orders.length === 0 ? (
+        <div className="bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl px-6 py-14 text-center space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 mx-auto flex items-center justify-center">
+            <MessageCircle className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5 max-w-md mx-auto">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              {t(uiLang, 'No orders added yet', 'Abhi koi order darj nahi hai')}
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              {t(
+                uiLang,
+                'Add your first customer order or paste a message from WhatsApp/Instagram to generate a ready confirmation message.',
+                'Apna pehla order darj karain ya customer ka message paste kar ke foran confirmation WhatsApp bhein.'
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={onNewOrder}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t(uiLang, 'Add First Order', 'Pehla Order Likhain')}</span>
+            </button>
+            <button
+              onClick={onLoadSamples}
+              className="px-4 py-2.5 text-sm font-medium rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              {t(uiLang, 'Load 3 sample orders', '3 demo orders try karain')}
+            </button>
+          </div>
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl px-6 py-12 text-center space-y-2">
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            {t(uiLang, 'No orders match this filter or search.', 'Is filter ya search mein koi order nahi mila.')}
+          </p>
+          <button
+            onClick={() => {
+              setFilter('all');
+              setQuery('');
+            }}
+            className="text-sm font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+          >
+            {t(uiLang, 'Show all orders', 'Sab orders dikhain')}
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* Desktop Table */}
+          <div className="hidden md:block bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <th className="py-3 px-5">{t(uiLang, 'Order', 'Order')}</th>
+                    <th className="py-3 px-4">{t(uiLang, 'Customer', 'Customer')}</th>
+                    <th className="py-3 px-4">{t(uiLang, 'Items', 'Samaan')}</th>
+                    <th className="py-3 px-4 text-right">{t(uiLang, 'Total', 'Total')}</th>
+                    <th className="py-3 px-4">{t(uiLang, 'Status', 'Status')}</th>
+                    <th className="py-3 px-5 text-right">{t(uiLang, 'Actions', 'Action')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {filtered.map((order) => {
+                    const total = calcOrderTotal(order);
+                    const meta = ORDER_STATUS_META[order.status];
+                    const itemSummary =
+                      order.items.length === 0
+                        ? '—'
+                        : order.items.length === 1
+                        ? `${order.items[0].qty}× ${order.items[0].name}`
+                        : `${order.items[0].qty}× ${order.items[0].name} +${order.items.length - 1}`;
+                    return (
+                      <tr
+                        key={order.id}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                      >
+                        <td className="py-3.5 px-5 align-top whitespace-nowrap">
+                          <div className="font-mono font-medium text-slate-900 dark:text-slate-100">
+                            #{order.orderNumber}
+                          </div>
+                          <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
+                            {order.date}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4 align-top">
+                          <div className="font-medium text-slate-900 dark:text-slate-100">
+                            {order.customerName}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
+                            {order.phone}
+                            {order.city ? ` · ${order.city}` : ''}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4 align-top max-w-[220px]">
+                          <div className="text-slate-700 dark:text-slate-300 truncate">
+                            {itemSummary}
+                          </div>
+                          {order.trackingNumber && (
+                            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono truncate">
+                              {order.courier}: {order.trackingNumber}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                          <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                            {formatCurrencyAmount(total, settings)}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            {order.paymentMethod} · {order.paymentStatus}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4 align-top whitespace-nowrap">
+                          <select
+                            value={order.status}
+                            onChange={(e) =>
+                              onStatusChange(order.id, e.target.value as OrderStatus)
+                            }
+                            aria-label={`Status for order ${order.orderNumber}`}
+                            className={`text-xs font-medium bg-transparent border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1.5 cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 ${meta.textClass}`}
+                          >
+                            {(Object.keys(ORDER_STATUS_META) as OrderStatus[]).map((st) => (
+                              <option
+                                key={st}
+                                value={st}
+                                className="text-slate-900 dark:text-slate-100 bg-white dark:bg-[#111820]"
+                              >
+                                {t(uiLang, ORDER_STATUS_META[st].en, ORDER_STATUS_META[st].ur)}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+
+                        <td className="py-3.5 px-5 align-top text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              onClick={() =>
+                                onSendWhatsApp(order, getSuggestedTemplate(order.status))
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors mr-1"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>WhatsApp</span>
+                            </button>
+
+                            <button
+                              onClick={() => onPrintSlip(order)}
+                              title={t(uiLang, 'Print Slip', 'Slip Print')}
+                              aria-label={`Print slip ${order.orderNumber}`}
+                              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            >
+                              <Printer className="w-4 h-4" />
+                            </button>
+
+                            <button
+                              onClick={() => onEditOrder(order)}
+                              title={t(uiLang, 'Edit Order', 'Edit')}
+                              aria-label={`Edit order ${order.orderNumber}`}
+                              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+
+                            {confirmDeleteId === order.id ? (
+                              <div className="inline-flex items-center gap-1 pl-1 text-xs">
+                                <button
+                                  onClick={() => {
+                                    onDeleteOrder(order.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="font-medium text-red-700 dark:text-red-400 hover:underline"
+                                >
+                                  {t(uiLang, 'Delete', 'Hata')}
+                                </button>
+                                <button
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="text-slate-500"
+                                >
+                                  {t(uiLang, 'No', 'Nahi')}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => setConfirmDeleteId(order.id)}
+                                title={t(uiLang, 'Delete Order', 'Delete')}
+                                aria-label={`Delete order ${order.orderNumber}`}
+                                className="p-1.5 rounded-md text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Mobile Cards */}
+          <div className="md:hidden space-y-3">
+            {filtered.map((order) => {
+              const total = calcOrderTotal(order);
+              const meta = ORDER_STATUS_META[order.status];
+              return (
+                <div
+                  key={order.id}
+                  className="bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          #{order.orderNumber}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{order.date}</span>
+                      </div>
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                        {order.customerName}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        {order.phone}
+                        {order.city ? ` · ${order.city}` : ''}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                        {formatCurrencyAmount(total, settings)}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                        {order.paymentMethod}
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    {order.items.map((i) => `${i.qty}× ${i.name}`).join(', ') || '—'}
+                  </p>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <select
+                      value={order.status}
+                      onChange={(e) => onStatusChange(order.id, e.target.value as OrderStatus)}
+                      className={`text-xs font-medium bg-transparent border border-slate-200 dark:border-slate-700 rounded-md px-2 py-2 ${meta.textClass}`}
+                    >
+                      {(Object.keys(ORDER_STATUS_META) as OrderStatus[]).map((st) => (
+                        <option
+                          key={st}
+                          value={st}
+                          className="text-slate-900 dark:text-slate-100 bg-white dark:bg-[#111820]"
+                        >
+                          {t(uiLang, ORDER_STATUS_META[st].en, ORDER_STATUS_META[st].ur)}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => onPrintSlip(order)}
+                        aria-label="Print slip"
+                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                      >
+                        <Printer className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => onEditOrder(order)}
+                        aria-label="Edit order"
+                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => onSendWhatsApp(order, getSuggestedTemplate(order.status))}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

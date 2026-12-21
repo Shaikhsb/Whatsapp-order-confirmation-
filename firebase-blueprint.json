@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "ShopConfig": {
+      "title": "ShopConfig",
+      "description": "Shop profile, default currency, delivery fee, order numbering, and messaging preferences owned by a single user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "shopName": { "type": "string", "maxLength": 120 },
+        "shopPhone": { "type": "string", "maxLength": 32 },
+        "countryCode": { "type": "string", "maxLength": 6, "pattern": "^[0-9]{1,5}$" },
+        "currency": {
+          "type": "string",
+          "enum": ["PKR", "INR", "USD", "AED", "SAR", "GBP", "EUR"]
+        },
+        "defaultDeliveryFee": { "type": "number" },
+        "orderPrefix": { "type": "string", "maxLength": 16 },
+        "nextOrderSeq": { "type": "number" },
+        "defaultMsgLang": {
+          "type": "string",
+          "enum": ["roman", "english", "urdu"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "shopName",
+        "shopPhone",
+        "countryCode",
+        "currency",
+        "defaultDeliveryFee",
+        "orderPrefix",
+        "nextOrderSeq",
+        "defaultMsgLang",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order record with contact info, items, totals, courier tracking, and confirmation status. Strictly private to the shop owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 500 },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of up to 50 line items in the order."
+        },
+        "deliveryFee": { "type": "number" },
+        "discount": { "type": "number" },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["COD", "Bank Transfer", "EasyPaisa / JazzCash", "Paid Online"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["Unpaid", "Paid"]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "sent",
+            "confirmed",
+            "packed",
+            "dispatched",
+            "delivered",
+            "cancelled"
+          ]
+        },
+        "courier": { "type": "string", "maxLength": 60 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "lastMessagedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "orderNumber",
+        "customerName",
+        "phone",
+        "city",
+        "address",
+        "items",
+        "deliveryFee",
+        "discount",
+        "paymentMethod",
+        "paymentStatus",
+        "status",
+        "courier",
+        "trackingNumber",
+        "notes",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MessageTemplate": {
+      "title": "MessageTemplate",
+      "description": "Customizable WhatsApp message templates in Roman Urdu, English, and Urdu owned by a single user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "key": {
+          "type": "string",
+          "enum": [
+            "confirmation",
+            "reminder",
+            "dispatched",
+            "out_for_delivery",
+            "delivered",
+            "cancelled"
+          ]
+        },
+        "roman": { "type": "string", "maxLength": 2000 },
+        "english": { "type": "string", "maxLength": 2000 },
+        "urdu": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "key", "roman", "english", "urdu", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ShopConfig" },
+      "description": "Private shop configuration document for the authenticated owner."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Private subcollection of customer orders belonging strictly to {userId}."
+    },
+    "/users/{userId}/templates/{templateKey}": {
+      "schema": { "$ref": "#/entities/MessageTemplate" },
+      "description": "Private subcollection of customized WhatsApp message templates belonging strictly to {userId}."
+    }
+  }
+}

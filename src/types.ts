@@ -1,0 +1,163 @@
+export type NavView = 'orders' | 'parser' | 'templates' | 'settings';
+
+export type UiLang = 'en' | 'ur';
+export type MsgLang = 'roman' | 'english' | 'urdu';
+
+export type OrderStatus =
+  | 'pending'
+  | 'sent'
+  | 'confirmed'
+  | 'packed'
+  | 'dispatched'
+  | 'delivered'
+  | 'cancelled';
+
+export type PaymentMethod = 'COD' | 'Bank Transfer' | 'EasyPaisa / JazzCash' | 'Paid Online';
+
+export type CurrencyCode = 'PKR' | 'INR' | 'USD' | 'AED' | 'SAR' | 'GBP' | 'EUR';
+
+export interface OrderItem {
+  id: string;
+  name: string;
+  qty: number;
+  price: number;
+}
+
+export interface Order {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  phone: string;
+  city: string;
+  address: string;
+  items: OrderItem[];
+  deliveryFee: number;
+  discount: number;
+  paymentMethod: PaymentMethod;
+  paymentStatus: 'Unpaid' | 'Paid';
+  status: OrderStatus;
+  courier: string;
+  trackingNumber: string;
+  notes: string;
+  date: string; // YYYY-MM-DD
+  createdAt: number;
+  lastMessagedAt?: number;
+}
+
+export type TemplateKey =
+  | 'confirmation'
+  | 'reminder'
+  | 'dispatched'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'cancelled';
+
+export type TemplateStore = Record<TemplateKey, Record<MsgLang, string>>;
+
+export interface ShopSettings {
+  shopName: string;
+  shopPhone: string;
+  countryCode: string; // e.g. "92"
+  currency: CurrencyCode;
+  defaultDeliveryFee: number;
+  orderPrefix: string; // e.g. "ORD-"
+  nextOrderSeq: number;
+  defaultMsgLang: MsgLang;
+}
+
+export const CURRENCIES: Record<CurrencyCode, { symbol: string; label: string }> = {
+  PKR: { symbol: 'Rs', label: 'PKR (Rs)' },
+  INR: { symbol: '₹', label: 'INR (₹)' },
+  USD: { symbol: '$', label: 'USD ($)' },
+  AED: { symbol: 'AED', label: 'AED' },
+  SAR: { symbol: 'SAR', label: 'SAR' },
+  GBP: { symbol: '£', label: 'GBP (£)' },
+  EUR: { symbol: '€', label: 'EUR (€)' },
+};
+
+export const COUNTRY_CODES = [
+  { code: '92', label: 'Pakistan (+92)' },
+  { code: '91', label: 'India (+91)' },
+  { code: '971', label: 'UAE (+971)' },
+  { code: '966', label: 'Saudi Arabia (+966)' },
+  { code: '44', label: 'UK (+44)' },
+  { code: '1', label: 'USA / Canada (+1)' },
+  { code: '880', label: 'Bangladesh (+880)' },
+];
+
+export const COURIERS = [
+  'TCS',
+  'Leopards',
+  'PostEx',
+  'M&P',
+  'Trax',
+  'CallCourier',
+  'BlueEx',
+  'Local Rider',
+  'Delhivery',
+  'Aramex',
+  'Other',
+];
+
+export const ORDER_STATUS_META: Record<
+  OrderStatus,
+  { en: string; ur: string; textClass: string }
+> = {
+  pending: {
+    en: 'Pending',
+    ur: 'Pending',
+    textClass: 'text-amber-700 dark:text-amber-400',
+  },
+  sent: {
+    en: 'Msg Sent',
+    ur: 'Msg Bheja',
+    textClass: 'text-sky-700 dark:text-sky-400',
+  },
+  confirmed: {
+    en: 'Confirmed',
+    ur: 'Confirm',
+    textClass: 'text-emerald-700 dark:text-emerald-400',
+  },
+  packed: {
+    en: 'Packed',
+    ur: 'Pack Hua',
+    textClass: 'text-indigo-700 dark:text-indigo-400',
+  },
+  dispatched: {
+    en: 'Dispatched',
+    ur: 'Rawana',
+    textClass: 'text-teal-700 dark:text-teal-400',
+  },
+  delivered: {
+    en: 'Delivered',
+    ur: 'Mil Gaya',
+    textClass: 'text-green-700 dark:text-green-400',
+  },
+  cancelled: {
+    en: 'Cancelled',
+    ur: 'Cancel',
+    textClass: 'text-red-700 dark:text-red-400',
+  },
+};
+
+export const DEFAULT_SETTINGS: ShopSettings = {
+  shopName: 'My Online Store',
+  shopPhone: '',
+  countryCode: '92',
+  currency: 'PKR',
+  defaultDeliveryFee: 250,
+  orderPrefix: 'ORD-',
+  nextOrderSeq: 1001,
+  defaultMsgLang: 'english',
+};
+
+export function calcOrderSubtotal(order: Pick<Order, 'items'>): number {
+  return order.items.reduce((sum, item) => sum + item.qty * item.price, 0);
+}
+
+export function calcOrderTotal(
+  order: Pick<Order, 'items' | 'deliveryFee' | 'discount'>
+): number {
+  const sub = calcOrderSubtotal(order);
+  return Math.max(0, sub + (Number(order.deliveryFee) || 0) - (Number(order.discount) || 0));
+}
