@@ -20,6 +20,7 @@
           "type": "string",
           "enum": ["roman", "english", "urdu"]
         },
+        "webhookKey": { "type": "string", "maxLength": 64, "pattern": "^wh_[a-f0-9]{32}$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -179,6 +180,83 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "confirmToken", "createdAt"]
+    },
+    "StoreHook": {
+      "title": "StoreHook",
+      "description": "Unguessable capability record for receiving website webhook orders and displaying the seller's public order form. Contains no seller phone, email, or customer PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "shopName": { "type": "string", "maxLength": 120 },
+        "currency": {
+          "type": "string",
+          "enum": ["PKR", "INR", "USD", "AED", "SAR", "GBP", "EUR"]
+        },
+        "defaultDeliveryFee": { "type": "number" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "shopName",
+        "currency",
+        "defaultDeliveryFee",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IncomingOrder": {
+      "title": "IncomingOrder",
+      "description": "Write-only incoming order queue populated by verified website webhooks or public order form submissions; only the owning seller can read, import, or delete.",
+      "type": "object",
+      "properties": {
+        "hookKey": { "type": "string", "maxLength": 64, "pattern": "^wh_[a-f0-9]{32}$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 500 },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of up to 50 incoming order line items."
+        },
+        "deliveryFee": { "type": "number" },
+        "discount": { "type": "number" },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["COD", "Bank Transfer", "EasyPaisa / JazzCash", "Paid Online"]
+        },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "source": {
+          "type": "string",
+          "enum": ["website", "shopify", "woocommerce", "form", "test"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hookKey",
+        "ownerId",
+        "orderNumber",
+        "customerName",
+        "phone",
+        "city",
+        "address",
+        "items",
+        "deliveryFee",
+        "discount",
+        "paymentMethod",
+        "notes",
+        "source",
+        "status",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -201,6 +279,14 @@
     "/waMessages/{msgKey}": {
       "schema": { "$ref": "#/entities/WaMessageLink" },
       "description": "Split zero-PII lookup keyed by SHA-256 hash of a WhatsApp Cloud API message ID for quoted YES/NO auto-confirmation."
+    },
+    "/storeHooks/{hookKey}": {
+      "schema": { "$ref": "#/entities/StoreHook" },
+      "description": "Split zero-PII capability record keyed by unguessable wh_ tokens for receiving website orders."
+    },
+    "/incomingOrders/{orderKey}": {
+      "schema": { "$ref": "#/entities/IncomingOrder" },
+      "description": "Write-only incoming order queue strictly validated against an active /storeHooks/{hookKey} doc; only the owner can list, read, or delete."
     }
   }
 }

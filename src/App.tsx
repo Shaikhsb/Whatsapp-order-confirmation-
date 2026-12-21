@@ -3,6 +3,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ClipboardPaste,
   FileText,
+  Link2,
   Menu,
   MessageCircle,
   Moon,
@@ -29,13 +30,16 @@ import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
 import {
   createCloudOrder,
   deleteCloudOrder,
+  deleteIncomingOrder,
   deleteOrderConfirmation,
+  ensureStoreHook,
   fetchUserOrders,
   fetchUserShopConfig,
   fetchUserTemplates,
   markCloudOrderMessaged,
   saveUserShopConfig,
   saveUserTemplate,
+  subscribeIncomingOrders,
   subscribeOwnerConfirmations,
   syncOrderConfirmationStatus,
   updateCloudOrder,
@@ -53,6 +57,8 @@ import { SettingsView } from './components/SettingsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { CustomerConfirmView } from './components/CustomerConfirmView';
+import { PublicOrderForm } from './components/PublicOrderForm';
+import { IntegrationsView } from './components/IntegrationsView';
 
 const THEME_KEY = 'wa_order_theme';
 
@@ -73,12 +79,18 @@ export default function App() {
     return raw && /^[a-zA-Z0-9_-]{20,64}$/.test(raw) ? raw : null;
   });
 
+  const [orderHookKey] = useState<string | null>(() => {
+    const raw = new URLSearchParams(window.location.search).get('order');
+    return raw && /^wh_[a-f0-9]{32}$/.test(raw) ? raw : null;
+  });
+
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
   const ordersRef = useRef<Order[]>([]);
   const syncedConfirmKeysRef = useRef<Set<string>>(new Set());
+  const importedIncomingIdsRef = useRef<Set<string>>(new Set());
 
   const [loadingData, setLoadingData] = useState(false);
   const [view, setView] = useState<NavView>('orders');
@@ -130,13 +142,13 @@ export default function App() {
   }, [orders]);
 
   useEffect(() => {
-    if (confirmToken) return;
+    if (confirmToken || orderHookKey) return;
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
     });
     return unsub;
-  }, [confirmToken]);
+  }, [confirmToken, orderHookKey]);
 
   useEffect(() => {
     if (!authReady || !user) {
@@ -176,7 +188,7 @@ export default function App() {
 
   // Live auto-confirmation sync: updates orders automatically when customer taps Confirm / Cancel
   useEffect(() => {
-    if (confirmToken || !authReady || !user || loadingData) return;
+    if (confirmToken || orderHookKey || !authReady || !user || loadingData) return;
     const unsub = subscribeOwnerConfirmations(user.uid, (responses) => {
       for (const resp of responses) {
         const current = ordersRef.current.find((o) => o.id === resp.orderId);
@@ -201,7 +213,56 @@ export default function App() {
       }
     });
     return unsub;
-  }, [confirmToken, authReady, user, loadingData]);
+  }, [confirmToken, orderHookKey, authReady, user, loadingData]);
+
+  // Live incoming website & public order form sync
+  useEffect(() => {
+    if (confirmToken || orderHookKey || !authReady || !user || loadingData) return;
+    const unsub = subscribeIncomingOrders(user.uid, (incomingList) => {
+      for (const inc of incomingList) {
+        if (importedIncomingIdsRef.current.has(inc.id)) continue;
+        importedIncomingIdsRef.current.add(inc.id);
+
+        const sourceTag =
+          inc.source === 'shopify'
+            ? '[Shopify]'
+            : inc.source === 'woocommerce'
+            ? '[WooCommerce]'
+            : inc.source === 'form'
+            ? '[Order Form]'
+            : inc.source === 'test'
+            ? '[Test Order]'
+            : '[Website]';
+
+        const newOrder: Order = {
+          id: `ord_${inc.id}`,
+          orderNumber: inc.orderNumber || `WEB-${Date.now().toString().slice(-5)}`,
+          customerName: inc.customerName,
+          phone: inc.phone,
+          city: inc.city,
+          address: inc.address,
+          items: inc.items.length > 0 ? inc.items : [{ id: 'it_1', name: 'Order Item', qty: 1, price: 0 }],
+          deliveryFee: inc.deliveryFee,
+          discount: inc.discount,
+          paymentMethod: inc.paymentMethod,
+          paymentStatus: inc.paymentMethod === 'Paid Online' ? 'Paid' : 'Unpaid',
+          status: 'pending',
+          courier: '',
+          trackingNumber: '',
+          notes: inc.notes ? `${sourceTag} ${inc.notes}` : sourceTag,
+          date: getTodayIso(),
+          createdAt: inc.createdAt || Date.now(),
+        };
+
+        setOrders((prev) =>
+          prev.some((o) => o.id === newOrder.id) ? prev : [newOrder, ...prev]
+        );
+        void createCloudOrder(user.uid, newOrder).then(() => deleteIncomingOrder(inc.id));
+        notify(`New ${sourceTag.slice(1, -1)} order #${newOrder.orderNumber} received.`);
+      }
+    });
+    return unsub;
+  }, [confirmToken, orderHookKey, authReady, user, loadingData]);
 
   const handleSignIn = async () => {
     setSigningIn(true);
@@ -292,8 +353,15 @@ export default function App() {
 
   const handleSaveSettings = async (next: ShopSettings) => {
     if (!user) return;
-    setSettings(next);
-    await saveUserShopConfig(user.uid, next);
+    const merged: ShopSettings = {
+      ...next,
+      webhookKey: next.webhookKey || settings.webhookKey,
+    };
+    setSettings(merged);
+    await saveUserShopConfig(user.uid, merged);
+    if (merged.webhookKey) {
+      await ensureStoreHook(user.uid, merged).catch(() => {});
+    }
     notify(t(uiLang, 'Settings saved.', 'Settings save ho gayin.'));
   };
 
@@ -432,6 +500,10 @@ export default function App() {
     return <CustomerConfirmView token={confirmToken} />;
   }
 
+  if (orderHookKey) {
+    return <PublicOrderForm hookKey={orderHookKey} />;
+  }
+
   if (!authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F6F8F7] dark:bg-[#0B0F14]">
@@ -554,6 +626,7 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
     { id: 'orders', icon: PackageCheck, en: 'Orders', ur: 'Tamam Orders' },
     { id: 'parser', icon: ClipboardPaste, en: 'Paste Order', ur: 'Paste Order' },
     { id: 'templates', icon: FileText, en: 'Templates', ur: 'Templates' },
+    { id: 'connect', icon: Link2, en: 'Connect', ur: 'Connect' },
     { id: 'settings', icon: Settings, en: 'Settings', ur: 'Settings' },
   ];
 
@@ -727,6 +800,15 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
               templates={templates}
               settings={settings}
               onSaveTemplate={handleSaveTemplate}
+            />
+          ) : view === 'connect' ? (
+            <IntegrationsView
+              uid={user.uid}
+              settings={settings}
+              onWebhookKeyChange={(newKey) =>
+                setSettings((prev) => ({ ...prev, webhookKey: newKey }))
+              }
+              notify={notify}
             />
           ) : (
             <SettingsView

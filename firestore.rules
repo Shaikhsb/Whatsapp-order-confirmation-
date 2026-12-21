@@ -48,7 +48,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'shopName', 'shopPhone', 'countryCode', 'currency',
           'defaultDeliveryFee', 'orderPrefix', 'nextOrderSeq', 'defaultMsgLang',
-          'createdAt', 'updatedAt'
+          'webhookKey', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
         && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120
@@ -59,6 +59,7 @@ service cloud.firestore {
         && data.orderPrefix is string && data.orderPrefix.size() <= 16
         && data.nextOrderSeq is number && data.nextOrderSeq >= 1 && data.nextOrderSeq <= 100000000
         && data.defaultMsgLang in ['roman', 'english', 'urdu']
+        && (!('webhookKey' in data) || isValidHookKey(data.webhookKey))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -163,6 +164,58 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // Validation blueprint: StoreHook & IncomingOrder (website webhook + public order form)
+    function isValidHookKey(hookKey) {
+      return hookKey is string && hookKey.size() == 35 && hookKey.matches('^wh_[a-f0-9]{32}$');
+    }
+
+    function isValidStoreHook(data) {
+      return data.keys().hasAll([
+          'ownerId', 'shopName', 'currency', 'defaultDeliveryFee',
+          'enabled', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'shopName', 'currency', 'defaultDeliveryFee',
+          'enabled', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120
+        && data.currency in ['PKR', 'INR', 'USD', 'AED', 'SAR', 'GBP', 'EUR']
+        && data.defaultDeliveryFee is number && data.defaultDeliveryFee >= 0 && data.defaultDeliveryFee <= 1000000
+        && data.enabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIncomingOrder(data) {
+      return data.keys().hasAll([
+          'hookKey', 'ownerId', 'orderNumber', 'customerName', 'phone',
+          'city', 'address', 'items', 'deliveryFee', 'discount',
+          'paymentMethod', 'notes', 'source', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'hookKey', 'ownerId', 'orderNumber', 'customerName', 'phone',
+          'city', 'address', 'items', 'deliveryFee', 'discount',
+          'paymentMethod', 'notes', 'source', 'status', 'createdAt'
+        ])
+        && isValidHookKey(data.hookKey)
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 40
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 32
+        && data.city is string && data.city.size() <= 80
+        && data.address is string && data.address.size() <= 500
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+        && isValidOrderItem(data.items[0])
+        && data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 1000000
+        && data.discount is number && data.discount >= 0 && data.discount <= 100000000
+        && data.paymentMethod in ['COD', 'Bank Transfer', 'EasyPaisa / JazzCash', 'Paid Online']
+        && data.notes is string && data.notes.size() <= 1000
+        && data.source in ['website', 'shopify', 'woocommerce', 'form', 'test']
+        && data.status == 'new'
+        && data.createdAt is timestamp;
+    }
+
     // Owner shop configuration (private PII boundary)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -180,7 +233,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'shopName', 'shopPhone', 'countryCode', 'currency',
           'defaultDeliveryFee', 'orderPrefix', 'nextOrderSeq', 'defaultMsgLang',
-          'updatedAt'
+          'webhookKey', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
 
@@ -304,6 +357,49 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/confirmations/$(incoming().confirmToken)).data.ownerId == request.auth.uid;
       allow update: if false;
       allow delete: if isValidWaMessageKey(msgKey)
+        && isVerified()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Split zero-PII capability record for incoming website webhooks & public order form
+    match /storeHooks/{hookKey} {
+      allow get: if isValidHookKey(hookKey);
+      allow list: if false;
+      allow create: if isValidHookKey(hookKey)
+        && isVerified()
+        && isValidStoreHook(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidHookKey(hookKey)
+        && isVerified()
+        && existing().ownerId == request.auth.uid
+        && isValidStoreHook(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'shopName', 'currency', 'defaultDeliveryFee', 'enabled', 'updatedAt'
+        ]);
+      allow delete: if isValidHookKey(hookKey)
+        && isVerified()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Write-only incoming order queue; strictly verified against an active /storeHooks/{hookKey} doc
+    match /incomingOrders/{orderKey} {
+      allow get: if isValidId(orderKey)
+        && isVerified()
+        && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(orderKey)
+        && isValidIncomingOrder(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/storeHooks/$(incoming().hookKey))
+        && get(/databases/$(database)/documents/storeHooks/$(incoming().hookKey)).data.enabled == true
+        && incoming().ownerId == get(/databases/$(database)/documents/storeHooks/$(incoming().hookKey)).data.ownerId;
+      allow update: if false;
+      allow delete: if isValidId(orderKey)
         && isVerified()
         && existing().ownerId == request.auth.uid;
     }

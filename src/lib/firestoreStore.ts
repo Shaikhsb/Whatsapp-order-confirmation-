@@ -17,11 +17,17 @@ import {
   DEFAULT_SETTINGS,
   calcOrderTotal,
   type ConfirmationStatus,
+  type CurrencyCode,
+  type IncomingOrderRecord,
+  type IncomingOrderSource,
   type MsgLang,
   type Order,
   type OrderConfirmationDoc,
+  type OrderItem,
   type OrderStatus,
+  type PaymentMethod,
   type ShopSettings,
+  type StoreHookDoc,
   type TemplateKey,
   type TemplateStore,
 } from '../types';
@@ -53,6 +59,7 @@ export async function fetchUserShopConfig(uid: string): Promise<ShopSettings> {
       nextOrderSeq:
         typeof d.nextOrderSeq === 'number' ? d.nextOrderSeq : DEFAULT_SETTINGS.nextOrderSeq,
       defaultMsgLang: (d.defaultMsgLang as MsgLang) || DEFAULT_SETTINGS.defaultMsgLang,
+      webhookKey: typeof d.webhookKey === 'string' ? d.webhookKey : undefined,
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
@@ -64,7 +71,7 @@ export async function saveUserShopConfig(uid: string, settings: ShopSettings): P
   try {
     const ref = doc(db, 'users', uid);
     const snap = await getDoc(ref);
-    const sanitized = {
+    const sanitized: Record<string, unknown> = {
       shopName: clampStr(settings.shopName, 120) || 'My Online Store',
       shopPhone: clampStr(settings.shopPhone, 32),
       countryCode: (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92',
@@ -75,6 +82,9 @@ export async function saveUserShopConfig(uid: string, settings: ShopSettings): P
       defaultMsgLang: settings.defaultMsgLang,
       updatedAt: serverTimestamp(),
     };
+    if (settings.webhookKey && /^wh_[a-f0-9]{32}$/.test(settings.webhookKey)) {
+      sanitized.webhookKey = settings.webhookKey;
+    }
     if (snap.exists()) {
       await updateDoc(ref, sanitized);
     } else {
@@ -552,5 +562,248 @@ export async function saveWaMessageLink(
     });
   } catch {
     // Non-critical lookup write; native button taps still work even without this link
+  }
+}
+
+export function generateHookKey(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `wh_${hex}`;
+}
+
+export function getAppBaseUrl(): string {
+  return typeof window !== 'undefined' && window.location.origin
+    ? window.location.origin
+    : 'https://whatsapp-order-confirmation.vercel.app';
+}
+
+export async function ensureStoreHook(
+  uid: string,
+  settings: ShopSettings
+): Promise<StoreHookDoc> {
+  const existingKey =
+    settings.webhookKey && /^wh_[a-f0-9]{32}$/.test(settings.webhookKey)
+      ? settings.webhookKey
+      : null;
+  const hookKey = existingKey || generateHookKey();
+  const path = `storeHooks/${hookKey}`;
+  try {
+    const ref = doc(db, 'storeHooks', hookKey);
+    const snap = await getDoc(ref);
+    const shopName = clampStr(settings.shopName, 120) || 'Online Store';
+    const defaultDeliveryFee = Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0));
+    let enabled = true;
+
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: uid,
+        shopName,
+        currency: settings.currency,
+        defaultDeliveryFee,
+        enabled: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const d = snap.data();
+      enabled = typeof d.enabled === 'boolean' ? d.enabled : true;
+      await updateDoc(ref, {
+        shopName,
+        currency: settings.currency,
+        defaultDeliveryFee,
+        enabled,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (!existingKey) {
+      await updateDoc(doc(db, 'users', uid), {
+        webhookKey: hookKey,
+        updatedAt: serverTimestamp(),
+      }).catch(async () => {
+        await saveUserShopConfig(uid, { ...settings, webhookKey: hookKey });
+      });
+    }
+
+    return {
+      hookKey,
+      ownerId: uid,
+      shopName,
+      currency: settings.currency,
+      defaultDeliveryFee,
+      enabled,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function regenerateStoreHook(
+  uid: string,
+  settings: ShopSettings,
+  oldKey: string | undefined
+): Promise<StoreHookDoc> {
+  const newKey = generateHookKey();
+  const shopName = clampStr(settings.shopName, 120) || 'Online Store';
+  const defaultDeliveryFee = Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0));
+  const path = `storeHooks/${newKey}`;
+  try {
+    await setDoc(doc(db, 'storeHooks', newKey), {
+      ownerId: uid,
+      shopName,
+      currency: settings.currency,
+      defaultDeliveryFee,
+      enabled: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await updateDoc(doc(db, 'users', uid), {
+      webhookKey: newKey,
+      updatedAt: serverTimestamp(),
+    }).catch(async () => {
+      await saveUserShopConfig(uid, { ...settings, webhookKey: newKey });
+    });
+    if (oldKey && /^wh_[a-f0-9]{32}$/.test(oldKey)) {
+      await deleteDoc(doc(db, 'storeHooks', oldKey)).catch(() => {});
+    }
+    return {
+      hookKey: newKey,
+      ownerId: uid,
+      shopName,
+      currency: settings.currency,
+      defaultDeliveryFee,
+      enabled: true,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function setStoreHookEnabled(hookKey: string, enabled: boolean): Promise<void> {
+  if (!/^wh_[a-f0-9]{32}$/.test(hookKey)) return;
+  const path = `storeHooks/${hookKey}`;
+  try {
+    await updateDoc(doc(db, 'storeHooks', hookKey), {
+      enabled,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchPublicStoreHook(hookKey: string): Promise<StoreHookDoc | null> {
+  if (!/^wh_[a-f0-9]{32}$/.test(hookKey)) return null;
+  const path = `storeHooks/${hookKey}`;
+  try {
+    const snap = await getDoc(doc(db, 'storeHooks', hookKey));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      hookKey: snap.id,
+      ownerId: String(d.ownerId || ''),
+      shopName: String(d.shopName || 'Online Store'),
+      currency: (d.currency as CurrencyCode) || 'PKR',
+      defaultDeliveryFee: Number(d.defaultDeliveryFee) || 0,
+      enabled: Boolean(d.enabled),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export interface PublicOrderSubmission {
+  customerName: string;
+  phone: string;
+  city: string;
+  address: string;
+  items: OrderItem[];
+  paymentMethod: PaymentMethod;
+  notes: string;
+}
+
+export async function submitPublicOrderForm(
+  hook: StoreHookDoc,
+  input: PublicOrderSubmission
+): Promise<string> {
+  const bytes = new Uint8Array(10);
+  crypto.getRandomValues(bytes);
+  const idHex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const orderKey = `in_${idHex}`;
+  const orderNumber = `FORM-${idHex.slice(0, 5).toUpperCase()}`;
+  const path = `incomingOrders/${orderKey}`;
+
+  try {
+    await setDoc(doc(db, 'incomingOrders', orderKey), {
+      hookKey: hook.hookKey,
+      ownerId: hook.ownerId,
+      orderNumber,
+      customerName: clampStr(input.customerName, 120) || 'Customer',
+      phone: clampStr(input.phone, 32),
+      city: clampStr(input.city, 80),
+      address: clampStr(input.address, 500),
+      items: sanitizeItems(input.items),
+      deliveryFee: Math.min(1000000, Math.max(0, Number(hook.defaultDeliveryFee) || 0)),
+      discount: 0,
+      paymentMethod: input.paymentMethod,
+      notes: clampStr(input.notes, 1000),
+      source: 'form' as IncomingOrderSource,
+      status: 'new',
+      createdAt: serverTimestamp(),
+    });
+    return orderNumber;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeIncomingOrders(
+  uid: string,
+  onOrders: (incoming: IncomingOrderRecord[]) => void
+): () => void {
+  const q = query(
+    collection(db, 'incomingOrders'),
+    where('ownerId', '==', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: IncomingOrderRecord[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        const createdAtMs =
+          d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : Date.now();
+        return {
+          id: docSnap.id,
+          hookKey: String(d.hookKey || ''),
+          ownerId: String(d.ownerId || ''),
+          orderNumber: String(d.orderNumber || ''),
+          customerName: String(d.customerName || 'Customer'),
+          phone: String(d.phone || ''),
+          city: String(d.city || ''),
+          address: String(d.address || ''),
+          items: Array.isArray(d.items) ? d.items : [],
+          deliveryFee: Number(d.deliveryFee) || 0,
+          discount: Number(d.discount) || 0,
+          paymentMethod: (d.paymentMethod as PaymentMethod) || 'COD',
+          notes: String(d.notes || ''),
+          source: (d.source as IncomingOrderSource) || 'website',
+          createdAt: createdAtMs,
+        };
+      });
+      onOrders(list);
+    },
+    (err) => {
+      console.error('Incoming order sync error:', err);
+    }
+  );
+}
+
+export async function deleteIncomingOrder(orderKey: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'incomingOrders', orderKey));
+  } catch {
+    // Non-critical cleanup failure
   }
 }

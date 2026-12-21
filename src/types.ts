@@ -1,4 +1,4 @@
-export type NavView = 'orders' | 'parser' | 'templates' | 'settings';
+export type NavView = 'orders' | 'parser' | 'templates' | 'connect' | 'settings';
 
 export type UiLang = 'en' | 'ur';
 export type MsgLang = 'roman' | 'english' | 'urdu';
@@ -79,6 +79,36 @@ export interface ShopSettings {
   orderPrefix: string; // e.g. "ORD-"
   nextOrderSeq: number;
   defaultMsgLang: MsgLang;
+  webhookKey?: string;
+}
+
+export interface StoreHookDoc {
+  hookKey: string;
+  ownerId: string;
+  shopName: string;
+  currency: CurrencyCode;
+  defaultDeliveryFee: number;
+  enabled: boolean;
+}
+
+export type IncomingOrderSource = 'website' | 'shopify' | 'woocommerce' | 'form' | 'test';
+
+export interface IncomingOrderRecord {
+  id: string;
+  hookKey: string;
+  ownerId: string;
+  orderNumber: string;
+  customerName: string;
+  phone: string;
+  city: string;
+  address: string;
+  items: OrderItem[];
+  deliveryFee: number;
+  discount: number;
+  paymentMethod: PaymentMethod;
+  notes: string;
+  source: IncomingOrderSource;
+  createdAt: number;
 }
 
 export const CURRENCIES: Record<CurrencyCode, { symbol: string; label: string }> = {
