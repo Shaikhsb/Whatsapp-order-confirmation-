@@ -193,6 +193,8 @@
           "enum": ["PKR", "INR", "USD", "AED", "SAR", "GBP", "EUR"]
         },
         "defaultDeliveryFee": { "type": "number" },
+        "shopPhone": { "type": "string", "maxLength": 32 },
+        "countryCode": { "type": "string", "maxLength": 6, "pattern": "^[0-9]{1,5}$" },
         "enabled": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

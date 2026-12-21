@@ -63,7 +63,14 @@ export function IntegrationsView({
     return () => {
       cancelled = true;
     };
-  }, [uid, settings.shopName, settings.currency, settings.defaultDeliveryFee]);
+  }, [
+    uid,
+    settings.shopName,
+    settings.currency,
+    settings.defaultDeliveryFee,
+    settings.shopPhone,
+    settings.countryCode,
+  ]);
 
   useEffect(() => {
     let cancelled = false;

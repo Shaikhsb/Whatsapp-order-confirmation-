@@ -593,6 +593,8 @@ export async function ensureStoreHook(
     const snap = await getDoc(ref);
     const shopName = clampStr(settings.shopName, 120) || 'Online Store';
     const defaultDeliveryFee = Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0));
+    const shopPhone = clampStr(settings.shopPhone, 32);
+    const countryCode = (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92';
     let enabled = true;
 
     if (!snap.exists()) {
@@ -601,6 +603,8 @@ export async function ensureStoreHook(
         shopName,
         currency: settings.currency,
         defaultDeliveryFee,
+        shopPhone,
+        countryCode,
         enabled: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -612,6 +616,8 @@ export async function ensureStoreHook(
         shopName,
         currency: settings.currency,
         defaultDeliveryFee,
+        shopPhone,
+        countryCode,
         enabled,
         updatedAt: serverTimestamp(),
       });
@@ -632,6 +638,8 @@ export async function ensureStoreHook(
       shopName,
       currency: settings.currency,
       defaultDeliveryFee,
+      shopPhone,
+      countryCode,
       enabled,
     };
   } catch (err) {
@@ -647,6 +655,8 @@ export async function regenerateStoreHook(
   const newKey = generateHookKey();
   const shopName = clampStr(settings.shopName, 120) || 'Online Store';
   const defaultDeliveryFee = Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0));
+  const shopPhone = clampStr(settings.shopPhone, 32);
+  const countryCode = (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92';
   const path = `storeHooks/${newKey}`;
   try {
     await setDoc(doc(db, 'storeHooks', newKey), {
@@ -654,6 +664,8 @@ export async function regenerateStoreHook(
       shopName,
       currency: settings.currency,
       defaultDeliveryFee,
+      shopPhone,
+      countryCode,
       enabled: true,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -673,6 +685,8 @@ export async function regenerateStoreHook(
       shopName,
       currency: settings.currency,
       defaultDeliveryFee,
+      shopPhone,
+      countryCode,
       enabled: true,
     };
   } catch (err) {
@@ -706,6 +720,8 @@ export async function fetchPublicStoreHook(hookKey: string): Promise<StoreHookDo
       shopName: String(d.shopName || 'Online Store'),
       currency: (d.currency as CurrencyCode) || 'PKR',
       defaultDeliveryFee: Number(d.defaultDeliveryFee) || 0,
+      shopPhone: typeof d.shopPhone === 'string' ? d.shopPhone : '',
+      countryCode: typeof d.countryCode === 'string' ? d.countryCode : '92',
       enabled: Boolean(d.enabled),
     };
   } catch (err) {

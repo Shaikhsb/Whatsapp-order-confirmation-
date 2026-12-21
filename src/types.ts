@@ -88,6 +88,8 @@ export interface StoreHookDoc {
   shopName: string;
   currency: CurrencyCode;
   defaultDeliveryFee: number;
+  shopPhone?: string;
+  countryCode?: string;
   enabled: boolean;
 }
 

@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, Loader2, PackageCheck, Plus, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, Loader2, MessageCircle, PackageCheck, Plus, Trash2, XCircle } from 'lucide-react';
 import { CURRENCIES, type OrderItem, type PaymentMethod, type StoreHookDoc } from '../types';
 import { fetchPublicStoreHook, submitPublicOrderForm } from '../lib/firestoreStore';
+import { buildWhatsAppUrl } from '../lib/templates';
 
 interface PublicOrderFormProps {
   hookKey: string;
@@ -110,26 +111,76 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
             <p className="text-sm text-slate-600 dark:text-slate-400">{error}</p>
           </div>
         ) : submittedOrderNo ? (
-          <div className="p-8 text-center space-y-4">
-            <div className="w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 mx-auto flex items-center justify-center">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
-            <div className="space-y-1">
-              <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-                Order Received!
-              </h1>
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                Thank you, {customerName}. Your order{' '}
-                <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                  #{submittedOrderNo}
-                </span>{' '}
-                has been sent directly to <span className="font-medium">{hook.shopName}</span>.
-              </p>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              You will receive a confirmation message on WhatsApp shortly.
-            </p>
-          </div>
+          (() => {
+            const validItems = items.filter((it) => it.name.trim());
+            const itemsText = validItems
+              .map((it) =>
+                it.price > 0
+                  ? `• ${it.qty}× ${it.name} — ${currencySym} ${(it.qty * it.price).toLocaleString()}`
+                  : `• ${it.qty}× ${it.name}`
+              )
+              .join('\n');
+            const summaryLines = [
+              `Hello *${hook.shopName}*! I just placed order *#${submittedOrderNo}*:`,
+              '',
+              itemsText,
+              subtotal > 0 ? `\n*Total (${paymentMethod}):* ${currencySym} ${total.toLocaleString()}` : `*Payment:* ${paymentMethod}`,
+              `\n*Name:* ${customerName.trim()}`,
+              `*Phone:* ${phone.trim()}`,
+              `*Address:* ${address.trim()}${city.trim() ? `, ${city.trim()}` : ''}`,
+              notes.trim() ? `*Note:* ${notes.trim()}` : '',
+              '',
+              'Please confirm my order. Thank you!',
+            ]
+              .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+              .join('\n');
+
+            const hasShopPhone = Boolean(hook.shopPhone && hook.shopPhone.replace(/\D/g, '').length >= 7);
+            const waConfirmUrl = hasShopPhone
+              ? buildWhatsAppUrl(hook.shopPhone || '', summaryLines, hook.countryCode || '92')
+              : '';
+
+            return (
+              <div className="p-8 text-center space-y-5">
+                <div className="w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 mx-auto flex items-center justify-center">
+                  <CheckCircle2 className="w-8 h-8" />
+                </div>
+                <div className="space-y-1.5">
+                  <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
+                    Order Received!
+                  </h1>
+                  <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Thank you, {customerName}. Your order{' '}
+                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                      #{submittedOrderNo}
+                    </span>{' '}
+                    has been sent to <span className="font-medium">{hook.shopName}</span>.
+                  </p>
+                </div>
+
+                {hasShopPhone ? (
+                  <div className="space-y-2.5">
+                    <a
+                      href={waConfirmUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>Confirm Order on WhatsApp</span>
+                    </a>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Tap above to send your ready confirmation message directly to {hook.shopName} on WhatsApp.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    You will receive a confirmation message on WhatsApp shortly.
+                  </p>
+                )}
+              </div>
+            );
+          })()
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)}>
             <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">

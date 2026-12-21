@@ -176,12 +176,14 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'shopName', 'currency', 'defaultDeliveryFee',
-          'enabled', 'createdAt', 'updatedAt'
+          'shopPhone', 'countryCode', 'enabled', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120
         && data.currency in ['PKR', 'INR', 'USD', 'AED', 'SAR', 'GBP', 'EUR']
         && data.defaultDeliveryFee is number && data.defaultDeliveryFee >= 0 && data.defaultDeliveryFee <= 1000000
+        && (!('shopPhone' in data) || (data.shopPhone is string && data.shopPhone.size() <= 32))
+        && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.matches('^[0-9]{1,5}$')))
         && data.enabled is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -379,7 +381,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'shopName', 'currency', 'defaultDeliveryFee', 'enabled', 'updatedAt'
+          'shopName', 'currency', 'defaultDeliveryFee', 'shopPhone', 'countryCode', 'enabled', 'updatedAt'
         ]);
       allow delete: if isValidHookKey(hookKey)
         && isVerified()

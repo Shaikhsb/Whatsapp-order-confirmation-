@@ -115,12 +115,20 @@ export default function App() {
   const [slipOrder, setSlipOrder] = useState<Order | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
+  const [toastOrder, setToastOrder] = useState<Order | null>(null);
 
-  const notify = (msg: string) => {
+  const notify = (msg: string, actionOrder?: Order) => {
     setToast(msg);
+    setToastOrder(actionOrder || null);
     setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 2600);
+      setToast((prev) => {
+        if (prev === msg) {
+          setToastOrder(null);
+          return null;
+        }
+        return prev;
+      });
+    }, actionOrder ? 8000 : 2600);
   };
 
   useEffect(() => {
@@ -258,7 +266,7 @@ export default function App() {
           prev.some((o) => o.id === newOrder.id) ? prev : [newOrder, ...prev]
         );
         void createCloudOrder(user.uid, newOrder).then(() => deleteIncomingOrder(inc.id));
-        notify(`New ${sourceTag.slice(1, -1)} order #${newOrder.orderNumber} received.`);
+        notify(`New ${sourceTag.slice(1, -1)} order #${newOrder.orderNumber} received.`, newOrder);
       }
     });
     return unsub;
@@ -867,8 +875,22 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
 
       {/* Subtle Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-[60] px-4 py-2.5 text-sm font-medium rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-lg">
-          {toast}
+        <div className="fixed bottom-5 right-5 z-[60] flex items-center gap-3 px-4 py-2.5 text-sm font-medium rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-lg">
+          <span>{toast}</span>
+          {toastOrder && (
+            <button
+              type="button"
+              onClick={() => {
+                setWaOrder(toastOrder);
+                setWaTemplate('confirmation');
+                setToast(null);
+                setToastOrder(null);
+              }}
+              className="px-2.5 py-1 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-500 text-white whitespace-nowrap shrink-0"
+            >
+              Send WA
+            </button>
+          )}
         </div>
       )}
 
