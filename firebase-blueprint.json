@@ -168,6 +168,17 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "WaMessageLink": {
+      "title": "WaMessageLink",
+      "description": "Zero-PII lookup mapping a hashed WhatsApp Cloud API message ID to its confirmation token so quoted YES/NO replies auto-update the order.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "confirmToken": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "confirmToken", "createdAt"]
     }
   },
   "firestore": {
@@ -186,6 +197,10 @@
     "/confirmations/{token}": {
       "schema": { "$ref": "#/entities/OrderConfirmation" },
       "description": "Split public-capability collection keyed by unguessable 128-bit random tokens so customers can confirm/cancel their own single order without accessing private order records."
+    },
+    "/waMessages/{msgKey}": {
+      "schema": { "$ref": "#/entities/WaMessageLink" },
+      "description": "Split zero-PII lookup keyed by SHA-256 hash of a WhatsApp Cloud API message ID for quoted YES/NO auto-confirmation."
     }
   }
 }

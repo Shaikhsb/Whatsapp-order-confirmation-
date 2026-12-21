@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, ExternalLink, RotateCcw, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Loader2, RotateCcw, Send, X } from 'lucide-react';
 import {
   ORDER_STATUS_META,
   type MsgLang,
@@ -17,7 +17,8 @@ import {
   getMsgLangLabel,
   renderTemplate,
 } from '../lib/templates';
-import { ensureOrderConfirmation } from '../lib/firestoreStore';
+import { auth } from '../lib/firebase';
+import { ensureOrderConfirmation, saveWaMessageLink } from '../lib/firestoreStore';
 import { t } from '../lib/i18n';
 
 interface WhatsAppDrawerProps {
@@ -57,12 +58,37 @@ export function WhatsAppDrawer({
   const [confirmUrl, setConfirmUrl] = useState('');
   const [linkLoading, setLinkLoading] = useState(false);
   const [linkError, setLinkError] = useState(false);
+  const [waApiConfigured, setWaApiConfigured] = useState(false);
+  const [sendingApi, setSendingApi] = useState(false);
+  const [apiError, setApiError] = useState('');
 
   const isConfirmTemplate = templateKey === 'confirmation' || templateKey === 'reminder';
 
   useEffect(() => {
-    setIncludeConfirmLink(isConfirmTemplate);
-  }, [isConfirmTemplate]);
+    let cancelled = false;
+    fetch('/api/whatsapp-status')
+      .then((res) => (res.ok ? res.json() : { configured: false }))
+      .then((json: { configured?: boolean }) => {
+        if (cancelled) return;
+        const ready = Boolean(json.configured);
+        setWaApiConfigured(ready);
+        if (ready) {
+          setIncludeConfirmLink(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setWaApiConfigured(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!waApiConfigured) {
+      setIncludeConfirmLink(isConfirmTemplate);
+    }
+  }, [isConfirmTemplate, waApiConfigured]);
 
   useEffect(() => {
     if (!includeConfirmLink) return;
@@ -89,6 +115,64 @@ export function WhatsAppDrawer({
       cancelled = true;
     };
   }, [includeConfirmLink, uid, order.id, order.confirmToken, settings.shopName]);
+
+  const handleSendViaCloudApi = async () => {
+    if (!cleanedPhone) {
+      setApiError('Please add a customer phone number on this order first.');
+      return;
+    }
+    setSendingApi(true);
+    setApiError('');
+    try {
+      const { token, created } = await ensureOrderConfirmation(uid, order, settings);
+      if (created) {
+        onConfirmTokenReady(order.id, token);
+      }
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        setApiError('Please sign in again to send messages.');
+        return;
+      }
+
+      const rawBase = templates[templateKey]?.[msgLang] || '';
+      const cleanBody = renderTemplate(rawBase, order, settings, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+        .slice(0, 980);
+
+      const res = await fetch('/api/whatsapp-send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          to: cleanedPhone,
+          confirmToken: token,
+          orderNumber: order.orderNumber,
+          shopName: settings.shopName,
+          bodyText: `${cleanBody}\n\nTap a button below (or reply YES) to confirm.`,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; messageId?: string; error?: string };
+      if (!res.ok || !json.ok) {
+        setApiError(json.error || 'Could not send via WhatsApp Cloud API.');
+        return;
+      }
+      if (json.messageId) {
+        void saveWaMessageLink(uid, json.messageId, token);
+      }
+      onMarkMessaged(order.id);
+      if (order.status === 'pending' && selectedMeta?.suggestedStatus === 'sent') {
+        onStatusChange(order.id, 'sent');
+      }
+      notify('Sent with Confirm / Cancel buttons right inside WhatsApp.');
+    } catch {
+      setApiError('Could not connect to the WhatsApp send service.');
+    } finally {
+      setSendingApi(false);
+    }
+  };
 
   const generatedMessage = useMemo(() => {
     const raw = templates[templateKey]?.[msgLang] || '';
@@ -196,29 +280,43 @@ export function WhatsAppDrawer({
             </div>
           </div>
 
-          {/* 1-Tap Auto-Confirm Link Toggle */}
-          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-1.5">
-            <label className="flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={includeConfirmLink}
-                onChange={(e) => setIncludeConfirmLink(e.target.checked)}
-                className="mt-0.5 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                  Include 1-tap auto-confirm link
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
-                  {linkLoading
-                    ? 'Preparing confirmation link...'
-                    : linkError
-                    ? 'Could not generate link right now. Uncheck and retry.'
-                    : 'When customer taps Confirm on the link, this order auto-updates to Confirmed here.'}
-                </p>
+          {/* Official WhatsApp Button Mode vs Fallback Link */}
+          {waApiConfigured ? (
+            <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 space-y-2">
+              <div className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                Direct WhatsApp Buttons Enabled
               </div>
-            </label>
-          </div>
+              <p className="text-[11px] text-emerald-800 dark:text-emerald-300 leading-snug">
+                Tap &ldquo;Send Buttons in WhatsApp&rdquo; below. Your customer gets native Confirm Order &amp; Cancel Order buttons right inside WhatsApp (no browser needed).
+              </p>
+              {apiError && (
+                <p className="text-xs text-red-700 dark:text-red-400">{apiError}</p>
+              )}
+            </div>
+          ) : (
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeConfirmLink}
+                  onChange={(e) => setIncludeConfirmLink(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                    Include 1-tap auto-confirm link
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                    {linkLoading
+                      ? 'Preparing confirmation link...'
+                      : linkError
+                      ? 'Could not generate link right now. Uncheck and retry.'
+                      : 'Uncheck to send a plain message, or add Meta Cloud API credentials in Vercel for in-WhatsApp Confirm buttons.'}
+                  </p>
+                </div>
+              </label>
+            </div>
+          )}
 
           {/* Editable message box */}
           <div className="space-y-2">
@@ -297,41 +395,66 @@ export function WhatsAppDrawer({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3">
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
-          >
-            {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-            <span>{copied ? t(uiLang, 'Copied', 'Copy hua') : t(uiLang, 'Copy', 'Copy')}</span>
-          </button>
+        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+          {waApiConfigured && (
+            <button
+              type="button"
+              disabled={sendingApi}
+              onClick={() => void handleSendViaCloudApi()}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors disabled:opacity-60"
+            >
+              {sendingApi ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+              <span>
+                {sendingApi ? 'Sending Buttons...' : 'Send Buttons in WhatsApp'}
+              </span>
+            </button>
+          )}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+            >
+              {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+              <span>{copied ? t(uiLang, 'Copied', 'Copy hua') : t(uiLang, 'Copy', 'Copy')}</span>
+            </button>
 
-          <a
-            href={waUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => {
-              if (includeConfirmLink && linkLoading && !confirmUrl) {
-                e.preventDefault();
-                notify('Preparing 1-tap confirm link, please wait a second.');
-                return;
-              }
-              onMarkMessaged(order.id);
-              if (order.status === 'pending' && selectedMeta?.suggestedStatus === 'sent') {
-                onStatusChange(order.id, 'sent');
-              }
-              notify(t(uiLang, 'Opened in WhatsApp.', 'WhatsApp mein khol diya gaya.'));
-            }}
-            className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors whitespace-nowrap"
-          >
-            <span>
-              {includeConfirmLink && linkLoading && !confirmUrl
-                ? 'Preparing Link...'
-                : t(uiLang, 'Send on WhatsApp', 'WhatsApp par Bhein')}
-            </span>
-            <ExternalLink className="w-4 h-4" />
-          </a>
+            <a
+              href={waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                if (includeConfirmLink && linkLoading && !confirmUrl) {
+                  e.preventDefault();
+                  notify('Preparing 1-tap confirm link, please wait a second.');
+                  return;
+                }
+                onMarkMessaged(order.id);
+                if (order.status === 'pending' && selectedMeta?.suggestedStatus === 'sent') {
+                  onStatusChange(order.id, 'sent');
+                }
+                notify(t(uiLang, 'Opened in WhatsApp.', 'WhatsApp mein khol diya gaya.'));
+              }}
+              className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                waApiConfigured
+                  ? 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  : 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white'
+              }`}
+            >
+              <span>
+                {includeConfirmLink && linkLoading && !confirmUrl
+                  ? 'Preparing Link...'
+                  : waApiConfigured
+                  ? 'Open Normal WhatsApp'
+                  : t(uiLang, 'Send on WhatsApp', 'WhatsApp par Bhein')}
+              </span>
+              <ExternalLink className="w-4 h-4" />
+            </a>
+          </div>
         </div>
       </div>
     </div>

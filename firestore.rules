@@ -150,6 +150,19 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation blueprint: WaMessageLink (zero-PII hashed WhatsApp message ID lookup)
+    function isValidWaMessageKey(msgKey) {
+      return msgKey is string && msgKey.size() == 35 && msgKey.matches('^wa_[a-f0-9]{32}$');
+    }
+
+    function isValidWaMessageLink(data) {
+      return data.keys().hasAll(['ownerId', 'confirmToken', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'confirmToken', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && isValidConfirmToken(data.confirmToken)
+        && data.createdAt is timestamp;
+    }
+
     // Owner shop configuration (private PII boundary)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -272,6 +285,25 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidConfirmToken(token)
+        && isVerified()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Zero-PII lookup mapping hashed WhatsApp Cloud API message IDs to confirmation tokens
+    match /waMessages/{msgKey} {
+      // Single-doc get only when presenting exact SHA-256 hash of a WhatsApp message ID
+      allow get: if isValidWaMessageKey(msgKey);
+      // Listing/scraping strictly forbidden
+      allow list: if false;
+      allow create: if isValidWaMessageKey(msgKey)
+        && isVerified()
+        && isValidWaMessageLink(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/confirmations/$(incoming().confirmToken))
+        && get(/databases/$(database)/documents/confirmations/$(incoming().confirmToken)).data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isValidWaMessageKey(msgKey)
         && isVerified()
         && existing().ownerId == request.auth.uid;
     }

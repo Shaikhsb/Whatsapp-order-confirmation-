@@ -527,3 +527,30 @@ export function subscribeOwnerConfirmations(
     }
   );
 }
+
+async function hashWaMessageIdClient(waMessageId: string): Promise<string> {
+  const bytes = new TextEncoder().encode(waMessageId);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 32);
+  return `wa_${hex}`;
+}
+
+export async function saveWaMessageLink(
+  uid: string,
+  waMessageId: string,
+  confirmToken: string
+): Promise<void> {
+  if (!waMessageId || !/^c_[a-f0-9]{32}$/.test(confirmToken)) return;
+  try {
+    const msgKey = await hashWaMessageIdClient(waMessageId);
+    await setDoc(doc(db, 'waMessages', msgKey), {
+      ownerId: uid,
+      confirmToken,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-critical lookup write; native button taps still work even without this link
+  }
+}
