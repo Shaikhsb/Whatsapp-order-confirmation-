@@ -9,6 +9,7 @@ import {
   Moon,
   PackageCheck,
   Plus,
+  RefreshCw,
   Settings,
   Sun,
   X,
@@ -61,6 +62,47 @@ import { PublicOrderForm } from './components/PublicOrderForm';
 import { IntegrationsView } from './components/IntegrationsView';
 
 const THEME_KEY = 'wa_order_theme';
+const LAST_UID_KEY = 'wa_order_last_uid';
+const CACHE_PREFIX = 'wa_order_cache_';
+
+function readCachedWorkspace(uid: string): {
+  settings?: ShopSettings;
+  orders?: Order[];
+  templates?: TemplateStore;
+} | null {
+  try {
+    const raw = localStorage.getItem(`${CACHE_PREFIX}${uid}`);
+    return raw ? (JSON.parse(raw) as { settings?: ShopSettings; orders?: Order[]; templates?: TemplateStore }) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedWorkspace(
+  uid: string,
+  settings: ShopSettings,
+  orders: Order[],
+  templates: TemplateStore
+) {
+  try {
+    localStorage.setItem(LAST_UID_KEY, uid);
+    localStorage.setItem(
+      `${CACHE_PREFIX}${uid}`,
+      JSON.stringify({ settings, orders, templates })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearCachedWorkspace(uid?: string) {
+  try {
+    if (uid) localStorage.removeItem(`${CACHE_PREFIX}${uid}`);
+    localStorage.removeItem(LAST_UID_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function cloneDefaultTemplates(): TemplateStore {
   return {
@@ -92,7 +134,14 @@ export default function App() {
   const syncedConfirmKeysRef = useRef<Set<string>>(new Set());
   const importedIncomingIdsRef = useRef<Set<string>>(new Set());
 
-  const [loadingData, setLoadingData] = useState(false);
+  const [cachedUid] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(LAST_UID_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [refreshing, setRefreshing] = useState(false);
   const [view, setView] = useState<NavView>('orders');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -102,9 +151,18 @@ export default function App() {
     return localStorage.getItem(THEME_KEY) === 'dark';
   });
 
-  const [settings, setSettings] = useState<ShopSettings>(DEFAULT_SETTINGS);
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [templates, setTemplates] = useState<TemplateStore>(cloneDefaultTemplates);
+  const [settings, setSettings] = useState<ShopSettings>(() => {
+    const cached = cachedUid ? readCachedWorkspace(cachedUid) : null;
+    return cached?.settings || DEFAULT_SETTINGS;
+  });
+  const [orders, setOrders] = useState<Order[]>(() => {
+    const cached = cachedUid ? readCachedWorkspace(cachedUid) : null;
+    return Array.isArray(cached?.orders) ? cached.orders : [];
+  });
+  const [templates, setTemplates] = useState<TemplateStore>(() => {
+    const cached = cachedUid ? readCachedWorkspace(cachedUid) : null;
+    return cached?.templates || cloneDefaultTemplates();
+  });
 
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
@@ -158,45 +216,60 @@ export default function App() {
     return unsub;
   }, [confirmToken, orderHookKey]);
 
+  const loadUserData = async (uid: string, showToast = false) => {
+    setRefreshing(true);
+    try {
+      const [cfg, loadedOrders, loadedTemplates] = await Promise.all([
+        fetchUserShopConfig(uid),
+        fetchUserOrders(uid),
+        fetchUserTemplates(uid),
+      ]);
+      setSettings(cfg);
+      setOrders(loadedOrders);
+      setTemplates(loadedTemplates);
+      writeCachedWorkspace(uid, cfg, loadedOrders, loadedTemplates);
+      if (showToast) {
+        notify('Orders refreshed.');
+      }
+    } catch (err) {
+      console.error(err);
+      if (showToast) {
+        notify('Could not refresh data. Please try again.');
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   useEffect(() => {
-    if (!authReady || !user) {
+    if (!authReady) return;
+    if (!user) {
+      clearCachedWorkspace(cachedUid || undefined);
       setOrders([]);
       setSettings(DEFAULT_SETTINGS);
       setTemplates(cloneDefaultTemplates());
       return;
     }
 
-    let cancelled = false;
-    setLoadingData(true);
-    Promise.all([
-      fetchUserShopConfig(user.uid),
-      fetchUserOrders(user.uid),
-      fetchUserTemplates(user.uid),
-    ])
-      .then(([cfg, loadedOrders, loadedTemplates]) => {
-        if (cancelled) return;
-        setSettings(cfg);
-        setOrders(loadedOrders);
-        setTemplates(loadedTemplates);
-      })
-      .catch((err) => {
-        console.error(err);
-        if (!cancelled) {
-          notify(t(uiLang, 'Could not load cloud data.', 'Data load karne mein masla aaya.'));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingData(false);
-      });
+    const cached = readCachedWorkspace(user.uid);
+    if (cached) {
+      if (cached.settings) setSettings(cached.settings);
+      if (Array.isArray(cached.orders)) setOrders(cached.orders);
+      if (cached.templates) setTemplates(cached.templates);
+    }
 
-    return () => {
-      cancelled = true;
-    };
+    void loadUserData(user.uid, false);
   }, [authReady, user]);
+
+  useEffect(() => {
+    if (user) {
+      writeCachedWorkspace(user.uid, settings, orders, templates);
+    }
+  }, [user, settings, orders, templates]);
 
   // Live auto-confirmation sync: updates orders automatically when customer taps Confirm / Cancel
   useEffect(() => {
-    if (confirmToken || orderHookKey || !authReady || !user || loadingData) return;
+    if (confirmToken || orderHookKey || !authReady || !user) return;
     const unsub = subscribeOwnerConfirmations(user.uid, (responses) => {
       for (const resp of responses) {
         const current = ordersRef.current.find((o) => o.id === resp.orderId);
@@ -221,11 +294,11 @@ export default function App() {
       }
     });
     return unsub;
-  }, [confirmToken, orderHookKey, authReady, user, loadingData]);
+  }, [confirmToken, orderHookKey, authReady, user]);
 
   // Live incoming website & public order form sync
   useEffect(() => {
-    if (confirmToken || orderHookKey || !authReady || !user || loadingData) return;
+    if (confirmToken || orderHookKey || !authReady || !user) return;
     const unsub = subscribeIncomingOrders(user.uid, (incomingList) => {
       for (const inc of incomingList) {
         if (importedIncomingIdsRef.current.has(inc.id)) continue;
@@ -270,7 +343,7 @@ export default function App() {
       }
     });
     return unsub;
-  }, [confirmToken, orderHookKey, authReady, user, loadingData]);
+  }, [confirmToken, orderHookKey, authReady, user]);
 
   const handleSignIn = async () => {
     setSigningIn(true);
@@ -512,18 +585,8 @@ export default function App() {
     return <PublicOrderForm hookKey={orderHookKey} />;
   }
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F6F8F7] dark:bg-[#0B0F14]">
-        <div className="text-sm text-slate-500 dark:text-slate-400">
-          {t(uiLang, 'Loading workspace...', 'App load ho rahi hai...')}
-        </div>
-      </div>
-    );
-  }
-
-  // Sign-In Screen (Clean, trustworthy, zero clutter)
-  if (!user) {
+  // Sign-In Screen (only shown when signed out and not expecting a returning cached session)
+  if (!user && !( !authReady && cachedUid )) {
     return (
       <div className="min-h-screen bg-[#F6F8F7] dark:bg-[#0B0F14] flex flex-col">
         <header className="px-6 py-4 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111820]">
@@ -749,25 +812,35 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
             </div>
           </div>
 
-          <button
-            onClick={() => {
-              setEditingOrder(null);
-              setPrefillDraft(null);
-              setOrderModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t(uiLang, 'New Order', 'Naya Order')}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={!user || refreshing}
+              onClick={() => user && void loadUserData(user.uid, true)}
+              title="Refresh orders"
+              aria-label="Refresh orders"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111820] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setEditingOrder(null);
+                setPrefillDraft(null);
+                setOrderModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{t(uiLang, 'New Order', 'Naya Order')}</span>
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 py-6 sm:px-8 sm:py-8">
-          {loadingData ? (
-            <div className="py-20 text-center text-sm text-slate-500 dark:text-slate-400">
-              {t(uiLang, 'Syncing your orders...', 'Aapke orders load ho rahe hain...')}
-            </div>
-          ) : view === 'orders' ? (
+          {view === 'orders' ? (
             <OrdersDashboard
               uiLang={uiLang}
               orders={orders}
@@ -809,7 +882,7 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
               settings={settings}
               onSaveTemplate={handleSaveTemplate}
             />
-          ) : view === 'connect' ? (
+          ) : view === 'connect' && user ? (
             <IntegrationsView
               uid={user.uid}
               settings={settings}
@@ -822,11 +895,14 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
             <SettingsView
               uiLang={uiLang}
               settings={settings}
-              userEmail={user.email}
+              userEmail={user?.email || null}
               onSaveSettings={handleSaveSettings}
               onExportCsv={handleExportCsv}
               onExportBackup={handleExportBackup}
-              onSignOut={() => void signOutUser()}
+              onSignOut={() => {
+                clearCachedWorkspace(user?.uid);
+                void signOutUser();
+              }}
             />
           )}
         </main>
@@ -848,7 +924,7 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
         />
       )}
 
-      {waOrder && (
+      {waOrder && user && (
         <WhatsAppDrawer
           uiLang={uiLang}
           uid={user.uid}
