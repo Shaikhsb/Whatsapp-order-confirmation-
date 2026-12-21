@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ClipboardPaste,
@@ -29,12 +29,15 @@ import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
 import {
   createCloudOrder,
   deleteCloudOrder,
+  deleteOrderConfirmation,
   fetchUserOrders,
   fetchUserShopConfig,
   fetchUserTemplates,
   markCloudOrderMessaged,
   saveUserShopConfig,
   saveUserTemplate,
+  subscribeOwnerConfirmations,
+  syncOrderConfirmationStatus,
   updateCloudOrder,
   updateCloudOrderStatus,
 } from './lib/firestoreStore';
@@ -49,6 +52,7 @@ import { TemplatesView } from './components/TemplatesView';
 import { SettingsView } from './components/SettingsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { CustomerConfirmView } from './components/CustomerConfirmView';
 
 const THEME_KEY = 'wa_order_theme';
 
@@ -64,10 +68,17 @@ function cloneDefaultTemplates(): TemplateStore {
 }
 
 export default function App() {
+  const [confirmToken] = useState<string | null>(() => {
+    const raw = new URLSearchParams(window.location.search).get('confirm');
+    return raw && /^[a-zA-Z0-9_-]{20,64}$/.test(raw) ? raw : null;
+  });
+
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
+  const ordersRef = useRef<Order[]>([]);
+  const syncedConfirmKeysRef = useRef<Set<string>>(new Set());
 
   const [loadingData, setLoadingData] = useState(false);
   const [view, setView] = useState<NavView>('orders');
@@ -115,12 +126,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
+
+  useEffect(() => {
+    if (confirmToken) return;
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
     });
     return unsub;
-  }, []);
+  }, [confirmToken]);
 
   useEffect(() => {
     if (!authReady || !user) {
@@ -157,6 +173,35 @@ export default function App() {
       cancelled = true;
     };
   }, [authReady, user]);
+
+  // Live auto-confirmation sync: updates orders automatically when customer taps Confirm / Cancel
+  useEffect(() => {
+    if (confirmToken || !authReady || !user || loadingData) return;
+    const unsub = subscribeOwnerConfirmations(user.uid, (responses) => {
+      for (const resp of responses) {
+        const current = ordersRef.current.find((o) => o.id === resp.orderId);
+        if (!current) continue;
+        if (current.status !== 'pending' && current.status !== 'sent') continue;
+        const syncKey = `${resp.token}:${resp.status}`;
+        if (syncedConfirmKeysRef.current.has(syncKey)) continue;
+        syncedConfirmKeysRef.current.add(syncKey);
+
+        setOrders((prev) =>
+          prev.map((o) => (o.id === resp.orderId ? { ...o, status: resp.status } : o))
+        );
+        setWaOrder((prev) =>
+          prev && prev.id === resp.orderId ? { ...prev, status: resp.status } : prev
+        );
+        void updateCloudOrderStatus(user.uid, resp.orderId, resp.status);
+        notify(
+          resp.status === 'confirmed'
+            ? `Order #${current.orderNumber} confirmed by customer.`
+            : `Order #${current.orderNumber} cancelled by customer.`
+        );
+      }
+    });
+    return unsub;
+  }, [confirmToken, authReady, user, loadingData]);
 
   const handleSignIn = async () => {
     setSigningIn(true);
@@ -202,16 +247,33 @@ export default function App() {
 
   const handleDeleteOrder = async (orderId: string) => {
     if (!user) return;
+    const target = orders.find((o) => o.id === orderId);
     setOrders((prev) => prev.filter((o) => o.id !== orderId));
-    await deleteCloudOrder(user.uid, orderId);
+    await Promise.all([
+      deleteCloudOrder(user.uid, orderId),
+      deleteOrderConfirmation(target?.confirmToken),
+    ]);
     notify(t(uiLang, 'Order deleted.', 'Order delete ho gaya.'));
   };
 
   const handleStatusChange = async (orderId: string, status: OrderStatus) => {
     if (!user) return;
+    const target = orders.find((o) => o.id === orderId);
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status } : o)));
     setWaOrder((prev) => (prev && prev.id === orderId ? { ...prev, status } : prev));
-    await updateCloudOrderStatus(user.uid, orderId, status);
+    await Promise.all([
+      updateCloudOrderStatus(user.uid, orderId, status),
+      syncOrderConfirmationStatus(target?.confirmToken, status),
+    ]);
+  };
+
+  const handleConfirmTokenReady = (orderId: string, token: string) => {
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, confirmToken: token } : o))
+    );
+    setWaOrder((prev) =>
+      prev && prev.id === orderId ? { ...prev, confirmToken: token } : prev
+    );
   };
 
   const handleMarkMessaged = async (orderId: string) => {
@@ -365,6 +427,10 @@ export default function App() {
     URL.revokeObjectURL(url);
     notify(t(uiLang, 'Backup downloaded.', 'Backup download ho gaya.'));
   };
+
+  if (confirmToken) {
+    return <CustomerConfirmView token={confirmToken} />;
+  }
 
   if (!authReady) {
     return (
@@ -695,6 +761,7 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
       {waOrder && (
         <WhatsAppDrawer
           uiLang={uiLang}
+          uid={user.uid}
           order={waOrder}
           initialTemplate={waTemplate}
           templates={templates}
@@ -702,6 +769,7 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
           onClose={() => setWaOrder(null)}
           onStatusChange={handleStatusChange}
           onMarkMessaged={handleMarkMessaged}
+          onConfirmTokenReady={handleConfirmTokenReady}
           notify={notify}
         />
       )}

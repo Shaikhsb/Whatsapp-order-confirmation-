@@ -21,6 +21,11 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    // Unguessable capability token format for 1-tap customer confirmation links
+    function isValidConfirmToken(token) {
+      return token is string && token.size() >= 20 && token.size() <= 64 && token.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isOwner(userId) {
       return isVerified() && request.auth.uid == userId;
     }
@@ -79,7 +84,7 @@ service cloud.firestore {
           'ownerId', 'orderNumber', 'customerName', 'phone', 'city', 'address',
           'items', 'deliveryFee', 'discount', 'paymentMethod', 'paymentStatus',
           'status', 'courier', 'trackingNumber', 'notes', 'date', 'lastMessagedAt',
-          'createdAt', 'updatedAt'
+          'confirmToken', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
         && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 40
@@ -99,6 +104,7 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 1000
         && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && (!('lastMessagedAt' in data) || (data.lastMessagedAt is number && data.lastMessagedAt >= 0))
+        && (!('confirmToken' in data) || isValidConfirmToken(data.confirmToken))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -113,6 +119,33 @@ service cloud.firestore {
         && data.roman is string && data.roman.size() <= 2000
         && data.english is string && data.english.size() <= 2000
         && data.urdu is string && data.urdu.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: OrderConfirmation (split zero-PII public-capability record)
+    function isValidOrderConfirmation(data) {
+      return data.keys().hasAll([
+          'ownerId', 'orderId', 'orderNumber', 'shopName', 'customerFirstName',
+          'itemsSummary', 'totalDisplay', 'paymentMethod', 'city', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orderId', 'orderNumber', 'shopName', 'customerFirstName',
+          'itemsSummary', 'totalDisplay', 'paymentMethod', 'city', 'status',
+          'respondedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && isValidId(data.orderId)
+        && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 40
+        && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120
+        && data.customerFirstName is string && data.customerFirstName.size() >= 1 && data.customerFirstName.size() <= 60
+        && data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 1000
+        && data.totalDisplay is string && data.totalDisplay.size() >= 1 && data.totalDisplay.size() <= 60
+        && data.paymentMethod in ['COD', 'Bank Transfer', 'EasyPaisa / JazzCash', 'Paid Online']
+        && data.city is string && data.city.size() <= 80
+        && data.status in ['pending', 'confirmed', 'cancelled']
+        && (!('respondedAt' in data) || data.respondedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -160,11 +193,13 @@ service cloud.firestore {
               'orderNumber', 'customerName', 'phone', 'city', 'address',
               'items', 'deliveryFee', 'discount', 'paymentMethod', 'paymentStatus',
               'status', 'courier', 'trackingNumber', 'notes', 'date',
-              'lastMessagedAt', 'updatedAt'
+              'lastMessagedAt', 'confirmToken', 'updatedAt'
             ])
             || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagedAt', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['confirmToken', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastMessagedAt', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['confirmToken', 'lastMessagedAt', 'updatedAt'])
           );
         allow delete: if isValidId(userId) && isValidId(orderId) && isOwner(userId);
       }
@@ -192,6 +227,53 @@ service cloud.firestore {
           ]);
         allow delete: if isValidId(userId) && isValidId(templateKey) && isOwner(userId);
       }
+    }
+
+    // Split public-capability collection for 1-tap customer order confirmation (zero phone/address PII)
+    match /confirmations/{token} {
+      // Single-doc get allowed only when presenting the exact unguessable >=20-char token
+      allow get: if isValidConfirmToken(token);
+      // Only the verified seller can list their own confirmations to sync responses live
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      // Only the verified owner of the referenced order can create a pending confirmation link
+      allow create: if isValidConfirmToken(token)
+        && isVerified()
+        && isValidOrderConfirmation(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'pending'
+        && !('respondedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/orders/$(incoming().orderId))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)/orders/$(incoming().orderId)).data.ownerId == request.auth.uid;
+      // Split update into strict named actions:
+      // 1) One-time customer response (terminal lock: pending -> confirmed|cancelled only)
+      // 2) Owner sync/update of summary fields or status
+      allow update: if isValidConfirmToken(token)
+        && isValidOrderConfirmation(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().orderId == existing().orderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().status == 'pending'
+            && incoming().status in ['confirmed', 'cancelled']
+            && incoming().respondedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedAt', 'updatedAt'])
+          )
+          || (
+            isVerified()
+            && existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'orderNumber', 'shopName', 'customerFirstName', 'itemsSummary',
+              'totalDisplay', 'paymentMethod', 'city', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidConfirmToken(token)
+        && isVerified()
+        && existing().ownerId == request.auth.uid;
     }
   }
 }

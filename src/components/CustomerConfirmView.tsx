@@ -1,0 +1,198 @@
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Loader2, PackageCheck, XCircle } from 'lucide-react';
+import type { OrderConfirmationDoc } from '../types';
+import {
+  fetchCustomerConfirmation,
+  submitCustomerConfirmation,
+} from '../lib/firestoreStore';
+
+interface CustomerConfirmViewProps {
+  token: string;
+}
+
+export function CustomerConfirmView({ token }: CustomerConfirmViewProps) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [data, setData] = useState<OrderConfirmationDoc | null>(null);
+  const [submitting, setSubmitting] = useState<'confirmed' | 'cancelled' | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    fetchCustomerConfirmation(token)
+      .then((res) => {
+        if (cancelled) return;
+        if (!res) {
+          setError('This confirmation link is invalid or no longer active.');
+        } else {
+          setData(res);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setError('Could not load your order details right now. Please try again.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  const handleRespond = async (decision: 'confirmed' | 'cancelled') => {
+    if (!data || data.status !== 'pending' || submitting) return;
+    setSubmitting(decision);
+    setError('');
+    try {
+      await submitCustomerConfirmation(token, decision);
+      setData((prev) => (prev ? { ...prev, status: decision } : prev));
+    } catch {
+      setError('Could not save your response. Please check your internet connection and try again.');
+    } finally {
+      setSubmitting(null);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F6F8F7] dark:bg-[#0B0F14] flex flex-col items-center justify-center px-4 py-10">
+      <div className="w-full max-w-md bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+        {loading ? (
+          <div className="p-10 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
+            <Loader2 className="w-6 h-6 animate-spin text-emerald-700 dark:text-emerald-400" />
+            <p className="text-sm">Loading order details...</p>
+          </div>
+        ) : !data ? (
+          <div className="p-8 text-center space-y-3">
+            <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 mx-auto flex items-center justify-center">
+              <XCircle className="w-6 h-6" />
+            </div>
+            <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Link Not Found
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              {error || 'This confirmation link is invalid or has been removed.'}
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="px-6 pt-6 pb-5 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0">
+                  <PackageCheck className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400 truncate">
+                    {data.shopName}
+                  </p>
+                  <h1 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    Order #{data.orderNumber}
+                  </h1>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-5">
+              {data.status === 'confirmed' ? (
+                <div className="p-5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-center space-y-2">
+                  <CheckCircle2 className="w-10 h-10 text-emerald-700 dark:text-emerald-400 mx-auto" />
+                  <h2 className="text-lg font-semibold text-emerald-900 dark:text-emerald-200">
+                    Order Confirmed
+                  </h2>
+                  <p className="text-sm text-emerald-800 dark:text-emerald-300 leading-relaxed">
+                    Thank you, {data.customerFirstName}. Your order has been confirmed and the store has been notified automatically.
+                  </p>
+                </div>
+              ) : data.status === 'cancelled' ? (
+                <div className="p-5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-center space-y-2">
+                  <XCircle className="w-10 h-10 text-red-600 dark:text-red-400 mx-auto" />
+                  <h2 className="text-lg font-semibold text-red-900 dark:text-red-200">
+                    Order Cancelled
+                  </h2>
+                  <p className="text-sm text-red-800 dark:text-red-300 leading-relaxed">
+                    Thank you, {data.customerFirstName}. Your cancellation request has been sent to {data.shopName}.
+                  </p>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Hi <span className="font-medium text-slate-900 dark:text-slate-100">{data.customerFirstName}</span>, please review your order summary below and tap a button to confirm.
+                </p>
+              )}
+
+              <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 p-4 space-y-3 text-sm">
+                <div>
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Items
+                  </p>
+                  <p className="text-slate-900 dark:text-slate-100 whitespace-pre-line leading-relaxed">
+                    {data.itemsSummary}
+                  </p>
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Total ({data.paymentMethod})
+                  </span>
+                  <span className="font-mono font-semibold text-base text-slate-900 dark:text-slate-100 tabular-nums">
+                    {data.totalDisplay}
+                  </span>
+                </div>
+
+                {data.city && (
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">Delivery City</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">
+                      {data.city}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {error && (
+                <p className="text-xs text-red-700 dark:text-red-400 text-center">{error}</p>
+              )}
+
+              {data.status === 'pending' && (
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={submitting !== null}
+                    onClick={() => void handleRespond('confirmed')}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors disabled:opacity-60"
+                  >
+                    {submitting === 'confirmed' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4" />
+                    )}
+                    <span>Confirm Order</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={submitting !== null}
+                    onClick={() => void handleRespond('cancelled')}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-red-50 hover:text-red-700 hover:border-red-200 dark:hover:bg-red-950/30 dark:hover:text-red-300 transition-colors disabled:opacity-60"
+                  >
+                    {submitting === 'cancelled' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <XCircle className="w-4 h-4" />
+                    )}
+                    <span>Cancel Order</span>
+                  </button>
+                </div>
+              )}
+
+              <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
+                No login required · You can safely close this page after confirming.
+              </p>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -14,14 +15,17 @@ import {
 } from 'firebase/firestore';
 import {
   DEFAULT_SETTINGS,
+  calcOrderTotal,
+  type ConfirmationStatus,
   type MsgLang,
   type Order,
+  type OrderConfirmationDoc,
   type OrderStatus,
   type ShopSettings,
   type TemplateKey,
   type TemplateStore,
 } from '../types';
-import { DEFAULT_TEMPLATES } from './templates';
+import { DEFAULT_TEMPLATES, formatCurrencyAmount } from './templates';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
 function clampStr(val: string, max: number): string {
@@ -121,6 +125,7 @@ export async function fetchUserOrders(uid: string): Promise<Order[]> {
         date: String(d.date || ''),
         createdAt: createdAtMs,
         lastMessagedAt: typeof d.lastMessagedAt === 'number' ? d.lastMessagedAt : undefined,
+        confirmToken: typeof d.confirmToken === 'string' ? d.confirmToken : undefined,
       };
     });
   } catch (err) {
@@ -171,6 +176,9 @@ export async function createCloudOrder(uid: string, order: Order): Promise<void>
     if (typeof order.lastMessagedAt === 'number') {
       payload.lastMessagedAt = order.lastMessagedAt;
     }
+    if (typeof order.confirmToken === 'string' && order.confirmToken.length >= 20) {
+      payload.confirmToken = order.confirmToken.slice(0, 64);
+    }
     await setDoc(doc(db, 'users', uid, 'orders', order.id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
@@ -200,6 +208,9 @@ export async function updateCloudOrder(uid: string, order: Order): Promise<void>
     };
     if (typeof order.lastMessagedAt === 'number') {
       payload.lastMessagedAt = order.lastMessagedAt;
+    }
+    if (typeof order.confirmToken === 'string' && order.confirmToken.length >= 20) {
+      payload.confirmToken = order.confirmToken.slice(0, 64);
     }
     await updateDoc(doc(db, 'users', uid, 'orders', order.id), payload);
   } catch (err) {
@@ -310,4 +321,209 @@ export async function saveUserTemplate(
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
+}
+
+export function generateConfirmToken(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `c_${hex}`;
+}
+
+export function buildConfirmUrl(token: string): string {
+  const origin =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : 'https://whatsapp-order-confirmation.vercel.app';
+  return `${origin}/?confirm=${encodeURIComponent(token)}`;
+}
+
+function mapOrderStatusToConfirmationStatus(status: OrderStatus): ConfirmationStatus {
+  if (status === 'cancelled') return 'cancelled';
+  if (status === 'pending' || status === 'sent') return 'pending';
+  return 'confirmed';
+}
+
+function buildConfirmationSummary(order: Order, settings: ShopSettings) {
+  const firstName =
+    clampStr((order.customerName || 'Customer').split(/\s+/)[0] || 'Customer', 60) || 'Customer';
+  const itemsSummary =
+    clampStr(
+      order.items
+        .map((i) => `${i.qty}× ${i.name}`)
+        .join('\n'),
+      1000
+    ) || 'Order Item';
+  const totalDisplay = clampStr(formatCurrencyAmount(calcOrderTotal(order), settings), 60) || '0';
+  return {
+    orderNumber: clampStr(order.orderNumber, 40) || 'ORD-1',
+    shopName: clampStr(settings.shopName, 120) || 'Online Store',
+    customerFirstName: firstName,
+    itemsSummary,
+    totalDisplay,
+    paymentMethod: order.paymentMethod,
+    city: clampStr(order.city, 80),
+  };
+}
+
+export async function ensureOrderConfirmation(
+  uid: string,
+  order: Order,
+  settings: ShopSettings
+): Promise<{ token: string; url: string; created: boolean }> {
+  const existingToken =
+    order.confirmToken && /^[a-zA-Z0-9_-]{20,64}$/.test(order.confirmToken)
+      ? order.confirmToken
+      : null;
+  const token = existingToken || generateConfirmToken();
+  const path = `confirmations/${token}`;
+  const summary = buildConfirmationSummary(order, settings);
+  const desiredStatus = mapOrderStatusToConfirmationStatus(order.status);
+
+  try {
+    const ref = doc(db, 'confirmations', token);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: uid,
+        orderId: order.id,
+        ...summary,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const currentData = snap.data();
+      // Preserve customer's confirmed/cancelled status if seller's order is still pending/sent
+      const nextStatus: ConfirmationStatus =
+        (order.status === 'pending' || order.status === 'sent') &&
+        (currentData.status === 'confirmed' || currentData.status === 'cancelled')
+          ? currentData.status
+          : desiredStatus;
+      await updateDoc(ref, {
+        ...summary,
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (!existingToken) {
+      await updateDoc(doc(db, 'users', uid, 'orders', order.id), {
+        confirmToken: token,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return { token, url: buildConfirmUrl(token), created: !existingToken };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function syncOrderConfirmationStatus(
+  token: string | undefined,
+  status: OrderStatus
+): Promise<void> {
+  if (!token || !/^[a-zA-Z0-9_-]{20,64}$/.test(token)) return;
+  try {
+    const ref = doc(db, 'confirmations', token);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    await updateDoc(ref, {
+      status: mapOrderStatusToConfirmationStatus(status),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-critical mirror sync failure should not block seller status change
+  }
+}
+
+export async function deleteOrderConfirmation(token: string | undefined): Promise<void> {
+  if (!token || !/^[a-zA-Z0-9_-]{20,64}$/.test(token)) return;
+  try {
+    await deleteDoc(doc(db, 'confirmations', token));
+  } catch {
+    // Non-critical cleanup failure should not block deleting the order
+  }
+}
+
+export async function fetchCustomerConfirmation(
+  token: string
+): Promise<OrderConfirmationDoc | null> {
+  if (!/^[a-zA-Z0-9_-]{20,64}$/.test(token)) return null;
+  const path = `confirmations/${token}`;
+  try {
+    const snap = await getDoc(doc(db, 'confirmations', token));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      token: snap.id,
+      orderId: String(d.orderId || ''),
+      orderNumber: String(d.orderNumber || ''),
+      shopName: String(d.shopName || 'Online Store'),
+      customerFirstName: String(d.customerFirstName || 'Customer'),
+      itemsSummary: String(d.itemsSummary || ''),
+      totalDisplay: String(d.totalDisplay || ''),
+      paymentMethod: d.paymentMethod || 'COD',
+      city: String(d.city || ''),
+      status: (d.status as ConfirmationStatus) || 'pending',
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function submitCustomerConfirmation(
+  token: string,
+  status: 'confirmed' | 'cancelled'
+): Promise<void> {
+  const path = `confirmations/${token}`;
+  try {
+    await updateDoc(doc(db, 'confirmations', token), {
+      status,
+      respondedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export interface ConfirmationResponseEvent {
+  token: string;
+  orderId: string;
+  orderNumber: string;
+  status: 'confirmed' | 'cancelled';
+}
+
+export function subscribeOwnerConfirmations(
+  uid: string,
+  onResponses: (responses: ConfirmationResponseEvent[]) => void
+): () => void {
+  const q = query(
+    collection(db, 'confirmations'),
+    where('ownerId', '==', uid),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ConfirmationResponseEvent[] = [];
+      snap.docs.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d.status === 'confirmed' || d.status === 'cancelled') {
+          list.push({
+            token: docSnap.id,
+            orderId: String(d.orderId || ''),
+            orderNumber: String(d.orderNumber || ''),
+            status: d.status,
+          });
+        }
+      });
+      onResponses(list);
+    },
+    (err) => {
+      console.error('Confirmation sync listener error:', err);
+    }
+  );
 }

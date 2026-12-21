@@ -17,10 +17,12 @@ import {
   getMsgLangLabel,
   renderTemplate,
 } from '../lib/templates';
+import { ensureOrderConfirmation } from '../lib/firestoreStore';
 import { t } from '../lib/i18n';
 
 interface WhatsAppDrawerProps {
   uiLang: UiLang;
+  uid: string;
   order: Order;
   initialTemplate: TemplateKey;
   templates: TemplateStore;
@@ -28,11 +30,13 @@ interface WhatsAppDrawerProps {
   onClose: () => void;
   onStatusChange: (orderId: string, status: OrderStatus) => void;
   onMarkMessaged: (orderId: string) => void;
+  onConfirmTokenReady: (orderId: string, token: string) => void;
   notify: (msg: string) => void;
 }
 
 export function WhatsAppDrawer({
   uiLang,
+  uid,
   order,
   initialTemplate,
   templates,
@@ -40,17 +44,67 @@ export function WhatsAppDrawer({
   onClose,
   onStatusChange,
   onMarkMessaged,
+  onConfirmTokenReady,
   notify,
 }: WhatsAppDrawerProps) {
   const [templateKey, setTemplateKey] = useState<TemplateKey>(initialTemplate);
   const [msgLang, setMsgLang] = useState<MsgLang>('english');
   const [messageText, setMessageText] = useState('');
   const [copied, setCopied] = useState(false);
+  const [includeConfirmLink, setIncludeConfirmLink] = useState(
+    initialTemplate === 'confirmation' || initialTemplate === 'reminder'
+  );
+  const [confirmUrl, setConfirmUrl] = useState('');
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [linkError, setLinkError] = useState(false);
+
+  const isConfirmTemplate = templateKey === 'confirmation' || templateKey === 'reminder';
+
+  useEffect(() => {
+    setIncludeConfirmLink(isConfirmTemplate);
+  }, [isConfirmTemplate]);
+
+  useEffect(() => {
+    if (!includeConfirmLink) return;
+    let cancelled = false;
+    setLinkLoading(true);
+    setLinkError(false);
+    ensureOrderConfirmation(uid, order, settings)
+      .then(({ token, url, created }) => {
+        if (cancelled) return;
+        setConfirmUrl(url);
+        if (created) {
+          onConfirmTokenReady(order.id, token);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLinkError(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLinkLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [includeConfirmLink, uid, order.id, order.confirmToken, settings.shopName]);
 
   const generatedMessage = useMemo(() => {
     const raw = templates[templateKey]?.[msgLang] || '';
-    return renderTemplate(raw, order, settings);
-  }, [templateKey, msgLang, templates, order, settings]);
+    const activeLink = includeConfirmLink ? confirmUrl : '';
+    let rendered = renderTemplate(raw, order, settings, activeLink);
+    if (includeConfirmLink && activeLink && !raw.includes('{{confirm_link}}')) {
+      const prompt =
+        msgLang === 'roman'
+          ? 'Ya 1 click mein auto-confirm karein:'
+          : msgLang === 'urdu'
+          ? 'یا صرف ایک کلک میں آرڈر کنفرم کریں:'
+          : 'Or confirm your order in 1 tap:';
+      rendered = `${rendered.trim()}\n\n${prompt}\n${activeLink}`;
+    }
+    return rendered;
+  }, [templateKey, msgLang, templates, order, settings, includeConfirmLink, confirmUrl]);
 
   useEffect(() => {
     setMessageText(generatedMessage);
@@ -140,6 +194,30 @@ export function WhatsAppDrawer({
                 ))}
               </div>
             </div>
+          </div>
+
+          {/* 1-Tap Auto-Confirm Link Toggle */}
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-1.5">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeConfirmLink}
+                onChange={(e) => setIncludeConfirmLink(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                  Include 1-tap auto-confirm link
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                  {linkLoading
+                    ? 'Preparing confirmation link...'
+                    : linkError
+                    ? 'Could not generate link right now. Uncheck and retry.'
+                    : 'When customer taps Confirm on the link, this order auto-updates to Confirmed here.'}
+                </p>
+              </div>
+            </label>
           </div>
 
           {/* Editable message box */}
@@ -233,7 +311,12 @@ export function WhatsAppDrawer({
             href={waUrl}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={() => {
+            onClick={(e) => {
+              if (includeConfirmLink && linkLoading && !confirmUrl) {
+                e.preventDefault();
+                notify('Preparing 1-tap confirm link, please wait a second.');
+                return;
+              }
               onMarkMessaged(order.id);
               if (order.status === 'pending' && selectedMeta?.suggestedStatus === 'sent') {
                 onStatusChange(order.id, 'sent');
@@ -242,7 +325,11 @@ export function WhatsAppDrawer({
             }}
             className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors whitespace-nowrap"
           >
-            <span>{t(uiLang, 'Send on WhatsApp', 'WhatsApp par Bhein')}</span>
+            <span>
+              {includeConfirmLink && linkLoading && !confirmUrl
+                ? 'Preparing Link...'
+                : t(uiLang, 'Send on WhatsApp', 'WhatsApp par Bhein')}
+            </span>
             <ExternalLink className="w-4 h-4" />
           </a>
         </div>

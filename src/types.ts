@@ -42,6 +42,22 @@ export interface Order {
   date: string; // YYYY-MM-DD
   createdAt: number;
   lastMessagedAt?: number;
+  confirmToken?: string;
+}
+
+export type ConfirmationStatus = 'pending' | 'confirmed' | 'cancelled';
+
+export interface OrderConfirmationDoc {
+  token: string;
+  orderId: string;
+  orderNumber: string;
+  shopName: string;
+  customerFirstName: string;
+  itemsSummary: string;
+  totalDisplay: string;
+  paymentMethod: PaymentMethod;
+  city: string;
+  status: ConfirmationStatus;
 }
 
 export type TemplateKey =

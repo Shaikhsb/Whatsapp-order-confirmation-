@@ -83,6 +83,7 @@ export const TEMPLATE_VARIABLES = [
   '{{tracking}}',
   '{{shop_name}}',
   '{{shop_phone}}',
+  '{{confirm_link}}',
 ];
 
 export const DEFAULT_TEMPLATES: TemplateStore = {
@@ -260,7 +261,8 @@ export function formatCurrencyAmount(amount: number, settings: ShopSettings): st
 export function renderTemplate(
   template: string,
   order: Order,
-  settings: ShopSettings
+  settings: ShopSettings,
+  confirmLink = ''
 ): string {
   const itemsText =
     order.items.length > 0
@@ -293,6 +295,7 @@ export function renderTemplate(
     '{{tracking}}': order.trackingNumber || 'Will share soon',
     '{{shop_name}}': settings.shopName || 'Our Store',
     '{{shop_phone}}': settings.shopPhone || '',
+    '{{confirm_link}}': confirmLink || '',
   };
 
   let out = template;
