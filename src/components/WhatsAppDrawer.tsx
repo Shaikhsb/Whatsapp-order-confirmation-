@@ -52,17 +52,13 @@ export function WhatsAppDrawer({
   const [msgLang, setMsgLang] = useState<MsgLang>('english');
   const [messageText, setMessageText] = useState('');
   const [copied, setCopied] = useState(false);
-  const [includeConfirmLink, setIncludeConfirmLink] = useState(
-    initialTemplate === 'confirmation' || initialTemplate === 'reminder'
-  );
+  const [includeConfirmLink, setIncludeConfirmLink] = useState(false);
   const [confirmUrl, setConfirmUrl] = useState('');
   const [linkLoading, setLinkLoading] = useState(false);
   const [linkError, setLinkError] = useState(false);
   const [waApiConfigured, setWaApiConfigured] = useState(false);
   const [sendingApi, setSendingApi] = useState(false);
   const [apiError, setApiError] = useState('');
-
-  const isConfirmTemplate = templateKey === 'confirmation' || templateKey === 'reminder';
 
   useEffect(() => {
     let cancelled = false;
@@ -85,10 +81,10 @@ export function WhatsAppDrawer({
   }, []);
 
   useEffect(() => {
-    if (!waApiConfigured) {
-      setIncludeConfirmLink(isConfirmTemplate);
+    if (waApiConfigured) {
+      setIncludeConfirmLink(false);
     }
-  }, [isConfirmTemplate, waApiConfigured]);
+  }, [waApiConfigured]);
 
   useEffect(() => {
     if (!includeConfirmLink) return;
@@ -311,7 +307,7 @@ export function WhatsAppDrawer({
                       ? 'Preparing confirmation link...'
                       : linkError
                       ? 'Could not generate link right now. Uncheck and retry.'
-                      : 'Uncheck to send a plain message, or add Meta Cloud API credentials in Vercel for in-WhatsApp Confirm buttons.'}
+                      : 'Optional — leave unchecked for a clean plain WhatsApp "Reply YES" message.'}
                   </p>
                 </div>
               </label>
