@@ -1,7 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Bell,
+  BellOff,
   ClipboardPaste,
   Download,
+  ExternalLink,
+  Link2,
   MessageCircle,
   Pencil,
   Plus,
@@ -20,12 +25,15 @@ import {
   type UiLang,
 } from '../types';
 import { formatCurrencyAmount } from '../lib/templates';
+import { buildCourierTrackingUrl, getPaymentLabel, normalizePhoneKey } from '../lib/regions';
 import { t } from '../lib/i18n';
 
 interface OrdersDashboardProps {
   uiLang: UiLang;
   orders: Order[];
   settings: ShopSettings;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
   onNewOrder: () => void;
   onOpenParser: () => void;
   onEditOrder: (order: Order) => void;
@@ -33,6 +41,7 @@ interface OrdersDashboardProps {
   onStatusChange: (id: string, status: OrderStatus) => void;
   onSendWhatsApp: (order: Order, defaultTemplate: TemplateKey) => void;
   onPrintSlip: (order: Order) => void;
+  onCopyTrackingLink: (order: Order) => void;
   onLoadSamples: () => void;
   onExportCsv: () => void;
 }
@@ -61,6 +70,8 @@ export function OrdersDashboard({
   uiLang,
   orders,
   settings,
+  soundEnabled,
+  onToggleSound,
   onNewOrder,
   onOpenParser,
   onEditOrder,
@@ -68,12 +79,24 @@ export function OrdersDashboard({
   onStatusChange,
   onSendWhatsApp,
   onPrintSlip,
+  onCopyTrackingLink,
   onLoadSamples,
   onExportCsv,
 }: OrdersDashboardProps) {
   const [filter, setFilter] = useState<'all' | OrderStatus>('all');
   const [query, setQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const cancelledByPhone = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const o of orders) {
+      if (o.status === 'cancelled') {
+        const key = normalizePhoneKey(o.phone);
+        if (key) map[key] = (map[key] || 0) + 1;
+      }
+    }
+    return map;
+  }, [orders]);
 
   const metrics = useMemo(() => {
     let pending = 0;
@@ -248,6 +271,20 @@ export function OrdersDashboard({
             )}
           </div>
 
+          <button
+            type="button"
+            onClick={onToggleSound}
+            title={soundEnabled ? 'Mute new order sound' : 'Enable new order sound'}
+            aria-label={soundEnabled ? 'Mute new order sound' : 'Enable new order sound'}
+            className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors shrink-0 ${
+              soundEnabled
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-400'
+                : 'border-slate-200 bg-white text-slate-500 dark:border-slate-800 dark:bg-[#111820] dark:text-slate-400'
+            }`}
+          >
+            {soundEnabled ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
+          </button>
+
           {orders.length > 0 && (
             <button
               onClick={onExportCsv}
@@ -350,8 +387,22 @@ export function OrdersDashboard({
                         </td>
 
                         <td className="py-3.5 px-4 align-top">
-                          <div className="font-medium text-slate-900 dark:text-slate-100">
-                            {order.customerName}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-medium text-slate-900 dark:text-slate-100">
+                              {order.customerName}
+                            </span>
+                            {order.status !== 'cancelled' &&
+                              (cancelledByPhone[normalizePhoneKey(order.phone)] || 0) >= 1 && (
+                                <span
+                                  title="This phone number has previously cancelled order(s). Verify before shipping COD."
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900"
+                                >
+                                  <AlertTriangle className="w-2.5 h-2.5" />
+                                  <span>
+                                    {cancelledByPhone[normalizePhoneKey(order.phone)]} prev cancel
+                                  </span>
+                                </span>
+                              )}
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                             {order.phone}
@@ -363,11 +414,26 @@ export function OrdersDashboard({
                           <div className="text-slate-700 dark:text-slate-300 truncate">
                             {itemSummary}
                           </div>
-                          {order.trackingNumber && (
-                            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono truncate">
-                              {order.courier}: {order.trackingNumber}
-                            </div>
-                          )}
+                          {order.trackingNumber && (() => {
+                            const trackHref = buildCourierTrackingUrl(order.courier, order.trackingNumber);
+                            return trackHref ? (
+                              <a
+                                href={trackHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-400 hover:underline mt-0.5 font-mono truncate max-w-full"
+                              >
+                                <span className="truncate">
+                                  {order.courier}: {order.trackingNumber}
+                                </span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </a>
+                            ) : (
+                              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono truncate">
+                                {order.courier}: {order.trackingNumber}
+                              </div>
+                            );
+                          })()}
                         </td>
 
                         <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
@@ -375,7 +441,7 @@ export function OrdersDashboard({
                             {formatCurrencyAmount(total, settings)}
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            {order.paymentMethod} · {order.paymentStatus}
+                            {getPaymentLabel(order.paymentMethod, settings.currency)} · {order.paymentStatus}
                           </div>
                         </td>
 
@@ -410,6 +476,15 @@ export function OrdersDashboard({
                             >
                               <MessageCircle className="w-3.5 h-3.5" />
                               <span>WhatsApp</span>
+                            </button>
+
+                            <button
+                              onClick={() => onCopyTrackingLink(order)}
+                              title="Copy customer tracking link"
+                              aria-label={`Copy tracking link ${order.orderNumber}`}
+                              className="p-1.5 rounded-md text-slate-500 hover:text-emerald-700 dark:text-slate-400 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            >
+                              <Link2 className="w-4 h-4" />
                             </button>
 
                             <button
@@ -487,9 +562,18 @@ export function OrdersDashboard({
                         <span aria-hidden="true">·</span>
                         <span>{order.date}</span>
                       </div>
-                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                        {order.customerName}
-                      </h3>
+                      <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                          {order.customerName}
+                        </h3>
+                        {order.status !== 'cancelled' &&
+                          (cancelledByPhone[normalizePhoneKey(order.phone)] || 0) >= 1 && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900">
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                              <span>Prev cancel</span>
+                            </span>
+                          )}
+                      </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                         {order.phone}
                         {order.city ? ` · ${order.city}` : ''}
@@ -500,7 +584,7 @@ export function OrdersDashboard({
                         {formatCurrencyAmount(total, settings)}
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400">
-                        {order.paymentMethod}
+                        {getPaymentLabel(order.paymentMethod, settings.currency)}
                       </div>
                     </div>
                   </div>
@@ -527,6 +611,13 @@ export function OrdersDashboard({
                     </select>
 
                     <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => onCopyTrackingLink(order)}
+                        aria-label="Copy tracking link"
+                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                      >
+                        <Link2 className="w-4 h-4" />
+                      </button>
                       <button
                         onClick={() => onPrintSlip(order)}
                         aria-label="Print slip"

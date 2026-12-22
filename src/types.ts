@@ -1,7 +1,16 @@
-export type NavView = 'orders' | 'parser' | 'templates' | 'connect' | 'settings';
+export type NavView = 'orders' | 'products' | 'parser' | 'templates' | 'connect' | 'settings';
 
 export type UiLang = 'en' | 'ur';
-export type MsgLang = 'roman' | 'english' | 'urdu';
+export type MsgLang = 'roman' | 'english' | 'urdu' | 'arabic' | 'hindi' | 'spanish';
+
+export const ALL_MSG_LANGS: MsgLang[] = [
+  'english',
+  'arabic',
+  'hindi',
+  'spanish',
+  'roman',
+  'urdu',
+];
 
 export type OrderStatus =
   | 'pending'
@@ -21,6 +30,15 @@ export interface OrderItem {
   name: string;
   qty: number;
   price: number;
+}
+
+export interface CatalogProduct {
+  id: string;
+  name: string;
+  price: number;
+  imageUrl?: string;
+  description?: string;
+  available: boolean;
 }
 
 export interface Order {
@@ -52,11 +70,16 @@ export interface OrderConfirmationDoc {
   orderId: string;
   orderNumber: string;
   shopName: string;
+  shopLogoUrl?: string;
+  deliveryEstimate?: string;
   customerFirstName: string;
   itemsSummary: string;
   totalDisplay: string;
   paymentMethod: PaymentMethod;
   city: string;
+  courier?: string;
+  trackingNumber?: string;
+  fulfillmentStatus?: OrderStatus;
   status: ConfirmationStatus;
 }
 
@@ -73,12 +96,16 @@ export type TemplateStore = Record<TemplateKey, Record<MsgLang, string>>;
 export interface ShopSettings {
   shopName: string;
   shopPhone: string;
+  shopLogoUrl?: string;
+  shopTagline?: string;
+  deliveryEstimate?: string;
   countryCode: string; // e.g. "92"
   currency: CurrencyCode;
   defaultDeliveryFee: number;
   orderPrefix: string; // e.g. "ORD-"
   nextOrderSeq: number;
   defaultMsgLang: MsgLang;
+  products?: CatalogProduct[];
   webhookKey?: string;
 }
 
@@ -86,10 +113,14 @@ export interface StoreHookDoc {
   hookKey: string;
   ownerId: string;
   shopName: string;
+  shopLogoUrl?: string;
+  shopTagline?: string;
+  deliveryEstimate?: string;
   currency: CurrencyCode;
   defaultDeliveryFee: number;
   shopPhone?: string;
   countryCode?: string;
+  products?: CatalogProduct[];
   enabled: boolean;
 }
 
@@ -130,10 +161,21 @@ export const COUNTRY_CODES = [
   { code: '966', label: 'Saudi Arabia (+966)' },
   { code: '44', label: 'UK (+44)' },
   { code: '1', label: 'USA / Canada (+1)' },
+  { code: '61', label: 'Australia (+61)' },
+  { code: '49', label: 'Germany (+49)' },
+  { code: '33', label: 'France (+33)' },
+  { code: '34', label: 'Spain (+34)' },
+  { code: '90', label: 'Turkey (+90)' },
   { code: '880', label: 'Bangladesh (+880)' },
 ];
 
 export const COURIERS = [
+  'DHL',
+  'FedEx',
+  'UPS',
+  'Aramex',
+  'SMSA',
+  'Royal Mail',
   'TCS',
   'Leopards',
   'PostEx',
@@ -141,9 +183,9 @@ export const COURIERS = [
   'Trax',
   'CallCourier',
   'BlueEx',
-  'Local Rider',
   'Delhivery',
-  'Aramex',
+  'Blue Dart',
+  'Local Rider',
   'Other',
 ];
 
@@ -191,12 +233,16 @@ export const ORDER_STATUS_META: Record<
 export const DEFAULT_SETTINGS: ShopSettings = {
   shopName: 'My Online Store',
   shopPhone: '',
+  shopLogoUrl: '',
+  shopTagline: '',
+  deliveryEstimate: '2–4 business days',
   countryCode: '92',
   currency: 'PKR',
   defaultDeliveryFee: 250,
   orderPrefix: 'ORD-',
   nextOrderSeq: 1001,
   defaultMsgLang: 'english',
+  products: [],
 };
 
 export function calcOrderSubtotal(order: Pick<Order, 'items'>): number {

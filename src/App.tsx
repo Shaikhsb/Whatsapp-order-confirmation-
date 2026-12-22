@@ -11,12 +11,14 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  ShoppingBag,
   Sun,
   X,
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
   calcOrderTotal,
+  type CatalogProduct,
   type MsgLang,
   type NavView,
   type Order,
@@ -33,6 +35,7 @@ import {
   deleteCloudOrder,
   deleteIncomingOrder,
   deleteOrderConfirmation,
+  ensureOrderConfirmation,
   ensureStoreHook,
   fetchUserOrders,
   fetchUserShopConfig,
@@ -46,6 +49,7 @@ import {
   updateCloudOrder,
   updateCloudOrderStatus,
 } from './lib/firestoreStore';
+import { escapeCsvCell, playNewOrderSound } from './lib/regions';
 import { getTodayIso, t } from './lib/i18n';
 import type { ParsedOrderDraft } from './lib/parser';
 import { OrdersDashboard } from './components/OrdersDashboard';
@@ -60,8 +64,10 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { CustomerConfirmView } from './components/CustomerConfirmView';
 import { PublicOrderForm } from './components/PublicOrderForm';
 import { IntegrationsView } from './components/IntegrationsView';
+import { ProductsView } from './components/ProductsView';
 
 const THEME_KEY = 'wa_order_theme';
+const SOUND_KEY = 'wa_order_sound';
 const LAST_UID_KEY = 'wa_order_last_uid';
 const CACHE_PREFIX = 'wa_order_cache_';
 
@@ -121,10 +127,24 @@ export default function App() {
     return raw && /^[a-zA-Z0-9_-]{20,64}$/.test(raw) ? raw : null;
   });
 
+  const [trackToken] = useState<string | null>(() => {
+    const raw = new URLSearchParams(window.location.search).get('track');
+    return raw && /^[a-zA-Z0-9_-]{20,64}$/.test(raw) ? raw : null;
+  });
+
   const [orderHookKey] = useState<string | null>(() => {
     const raw = new URLSearchParams(window.location.search).get('order');
     return raw && /^wh_[a-f0-9]{32}$/.test(raw) ? raw : null;
   });
+
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SOUND_KEY) !== 'off';
+    } catch {
+      return true;
+    }
+  });
+  const soundEnabledRef = useRef(soundEnabled);
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -208,13 +228,22 @@ export default function App() {
   }, [orders]);
 
   useEffect(() => {
-    if (confirmToken || orderHookKey) return;
+    soundEnabledRef.current = soundEnabled;
+    try {
+      localStorage.setItem(SOUND_KEY, soundEnabled ? 'on' : 'off');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    if (confirmToken || trackToken || orderHookKey) return;
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
     });
     return unsub;
-  }, [confirmToken, orderHookKey]);
+  }, [confirmToken, trackToken, orderHookKey]);
 
   const loadUserData = async (uid: string, showToast = false) => {
     setRefreshing(true);
@@ -269,7 +298,7 @@ export default function App() {
 
   // Live auto-confirmation sync: updates orders automatically when customer taps Confirm / Cancel
   useEffect(() => {
-    if (confirmToken || orderHookKey || !authReady || !user) return;
+    if (confirmToken || trackToken || orderHookKey || !authReady || !user) return;
     const unsub = subscribeOwnerConfirmations(user.uid, (responses) => {
       for (const resp of responses) {
         const current = ordersRef.current.find((o) => o.id === resp.orderId);
@@ -294,11 +323,11 @@ export default function App() {
       }
     });
     return unsub;
-  }, [confirmToken, orderHookKey, authReady, user]);
+  }, [confirmToken, trackToken, orderHookKey, authReady, user]);
 
   // Live incoming website & public order form sync
   useEffect(() => {
-    if (confirmToken || orderHookKey || !authReady || !user) return;
+    if (confirmToken || trackToken || orderHookKey || !authReady || !user) return;
     const unsub = subscribeIncomingOrders(user.uid, (incomingList) => {
       for (const inc of incomingList) {
         if (importedIncomingIdsRef.current.has(inc.id)) continue;
@@ -339,11 +368,14 @@ export default function App() {
           prev.some((o) => o.id === newOrder.id) ? prev : [newOrder, ...prev]
         );
         void createCloudOrder(user.uid, newOrder).then(() => deleteIncomingOrder(inc.id));
+        if (soundEnabledRef.current) {
+          playNewOrderSound();
+        }
         notify(`New ${sourceTag.slice(1, -1)} order #${newOrder.orderNumber} received.`, newOrder);
       }
     });
     return unsub;
-  }, [confirmToken, orderHookKey, authReady, user]);
+  }, [confirmToken, trackToken, orderHookKey, authReady, user]);
 
   const handleSignIn = async () => {
     setSigningIn(true);
@@ -375,7 +407,15 @@ export default function App() {
       notify(t(uiLang, `Order #${order.orderNumber} saved.`, `Order #${order.orderNumber} mehfooz ho gaya.`));
     } else {
       setOrders((prev) => prev.map((o) => (o.id === order.id ? order : o)));
-      await updateCloudOrder(user.uid, order);
+      await Promise.all([
+        updateCloudOrder(user.uid, order),
+        syncOrderConfirmationStatus(
+          order.confirmToken,
+          order.status,
+          order.courier,
+          order.trackingNumber
+        ),
+      ]);
       notify(t(uiLang, `Order #${order.orderNumber} updated.`, `Order #${order.orderNumber} update ho gaya.`));
     }
 
@@ -405,8 +445,25 @@ export default function App() {
     setWaOrder((prev) => (prev && prev.id === orderId ? { ...prev, status } : prev));
     await Promise.all([
       updateCloudOrderStatus(user.uid, orderId, status),
-      syncOrderConfirmationStatus(target?.confirmToken, status),
+      syncOrderConfirmationStatus(
+        target?.confirmToken,
+        status,
+        target?.courier,
+        target?.trackingNumber
+      ),
     ]);
+  };
+
+  const handleCopyTrackingLink = async (order: Order) => {
+    if (!user) return;
+    try {
+      const { token, trackUrl, created } = await ensureOrderConfirmation(user.uid, order, settings);
+      if (created) handleConfirmTokenReady(order.id, token);
+      await navigator.clipboard.writeText(trackUrl);
+      notify(`Tracking link copied for #${order.orderNumber}.`);
+    } catch {
+      notify('Could not copy tracking link.');
+    }
   };
 
   const handleConfirmTokenReady = (orderId: string, token: string) => {
@@ -436,6 +493,7 @@ export default function App() {
     if (!user) return;
     const merged: ShopSettings = {
       ...next,
+      products: next.products ?? settings.products ?? [],
       webhookKey: next.webhookKey || settings.webhookKey,
     };
     setSettings(merged);
@@ -444,6 +502,16 @@ export default function App() {
       await ensureStoreHook(user.uid, merged).catch(() => {});
     }
     notify(t(uiLang, 'Settings saved.', 'Settings save ho gayin.'));
+  };
+
+  const handleSaveProducts = async (products: CatalogProduct[]) => {
+    if (!user) return;
+    const merged: ShopSettings = { ...settings, products };
+    setSettings(merged);
+    await saveUserShopConfig(user.uid, merged);
+    if (merged.webhookKey) {
+      await ensureStoreHook(user.uid, merged).catch(() => {});
+    }
   };
 
   const handleLoadSamples = async () => {
@@ -540,19 +608,19 @@ export default function App() {
       'Tracking #',
     ];
     const rows = orders.map((o) => [
-      o.orderNumber,
-      o.date,
-      `"${o.customerName.replace(/"/g, '""')}"`,
-      `"${o.phone}"`,
-      `"${o.city.replace(/"/g, '""')}"`,
-      `"${o.address.replace(/"/g, '""')}"`,
-      `"${o.items.map((i) => `${i.qty}x ${i.name}`).join('; ').replace(/"/g, '""')}"`,
-      calcOrderTotal(o),
-      o.paymentMethod,
-      o.paymentStatus,
-      o.status,
-      o.courier,
-      o.trackingNumber,
+      escapeCsvCell(o.orderNumber),
+      escapeCsvCell(o.date),
+      escapeCsvCell(o.customerName),
+      escapeCsvCell(o.phone),
+      escapeCsvCell(o.city),
+      escapeCsvCell(o.address),
+      escapeCsvCell(o.items.map((i) => `${i.qty}x ${i.name}`).join('; ')),
+      escapeCsvCell(calcOrderTotal(o)),
+      escapeCsvCell(o.paymentMethod),
+      escapeCsvCell(o.paymentStatus),
+      escapeCsvCell(o.status),
+      escapeCsvCell(o.courier),
+      escapeCsvCell(o.trackingNumber),
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -578,7 +646,11 @@ export default function App() {
   };
 
   if (confirmToken) {
-    return <CustomerConfirmView token={confirmToken} />;
+    return <CustomerConfirmView token={confirmToken} mode="confirm" />;
+  }
+
+  if (trackToken) {
+    return <CustomerConfirmView token={trackToken} mode="track" />;
   }
 
   if (orderHookKey) {
@@ -695,6 +767,7 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
 
   const navItems: { id: NavView; icon: typeof PackageCheck; en: string; ur: string }[] = [
     { id: 'orders', icon: PackageCheck, en: 'Orders', ur: 'Tamam Orders' },
+    { id: 'products', icon: ShoppingBag, en: 'Products', ur: 'Products' },
     { id: 'parser', icon: ClipboardPaste, en: 'Paste Order', ur: 'Paste Order' },
     { id: 'templates', icon: FileText, en: 'Templates', ur: 'Templates' },
     { id: 'connect', icon: Link2, en: 'Connect', ur: 'Connect' },
@@ -845,6 +918,8 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
               uiLang={uiLang}
               orders={orders}
               settings={settings}
+              soundEnabled={soundEnabled}
+              onToggleSound={() => setSoundEnabled((s) => !s)}
               onNewOrder={() => {
                 setEditingOrder(null);
                 setPrefillDraft(null);
@@ -863,8 +938,15 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
                 setWaTemplate(tpl);
               }}
               onPrintSlip={(order) => setSlipOrder(order)}
+              onCopyTrackingLink={(order) => void handleCopyTrackingLink(order)}
               onLoadSamples={handleLoadSamples}
               onExportCsv={handleExportCsv}
+            />
+          ) : view === 'products' ? (
+            <ProductsView
+              settings={settings}
+              onSaveProducts={handleSaveProducts}
+              notify={notify}
             />
           ) : view === 'parser' ? (
             <PasteParser
@@ -896,6 +978,8 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
               uiLang={uiLang}
               settings={settings}
               userEmail={user?.email || null}
+              soundEnabled={soundEnabled}
+              onToggleSound={() => setSoundEnabled((s) => !s)}
               onSaveSettings={handleSaveSettings}
               onExportCsv={handleExportCsv}
               onExportBackup={handleExportBackup}

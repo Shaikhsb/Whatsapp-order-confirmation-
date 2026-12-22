@@ -21,9 +21,13 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // Unguessable capability token format for 1-tap customer confirmation links
+    // Unguessable capability token format for 1-tap customer confirmation & tracking links
     function isValidConfirmToken(token) {
       return token is string && token.size() >= 20 && token.size() <= 64 && token.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSafeHttpsUrl(url) {
+      return url is string && url.size() <= 500 && url.matches('^(https://.*)?$');
     }
 
     function isOwner(userId) {
@@ -38,6 +42,23 @@ service cloud.firestore {
       return resource.data;
     }
 
+    // Validation blueprint: CatalogProduct
+    function isValidCatalogProduct(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'price', 'available'])
+        && item.keys().hasOnly(['id', 'name', 'price', 'imageUrl', 'description', 'available'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 64 && item.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 120
+        && item.price is number && item.price >= 0 && item.price <= 100000000
+        && (!('imageUrl' in item) || isSafeHttpsUrl(item.imageUrl))
+        && (!('description' in item) || (item.description is string && item.description.size() <= 200))
+        && item.available is bool;
+    }
+
+    function isValidCatalogList(list) {
+      return list is list && list.size() <= 30 && (list.size() == 0 || isValidCatalogProduct(list[0]));
+    }
+
     // Validation blueprint: ShopConfig
     function isValidShopConfig(data, userId) {
       return data.keys().hasAll([
@@ -46,19 +67,24 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'shopName', 'shopPhone', 'countryCode', 'currency',
-          'defaultDeliveryFee', 'orderPrefix', 'nextOrderSeq', 'defaultMsgLang',
+          'ownerId', 'shopName', 'shopPhone', 'shopLogoUrl', 'shopTagline',
+          'deliveryEstimate', 'countryCode', 'currency', 'defaultDeliveryFee',
+          'orderPrefix', 'nextOrderSeq', 'defaultMsgLang', 'products',
           'webhookKey', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
         && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120
         && data.shopPhone is string && data.shopPhone.size() <= 32
+        && (!('shopLogoUrl' in data) || isSafeHttpsUrl(data.shopLogoUrl))
+        && (!('shopTagline' in data) || (data.shopTagline is string && data.shopTagline.size() <= 160))
+        && (!('deliveryEstimate' in data) || (data.deliveryEstimate is string && data.deliveryEstimate.size() <= 80))
         && data.countryCode is string && data.countryCode.matches('^[0-9]{1,5}$')
         && data.currency in ['PKR', 'INR', 'USD', 'AED', 'SAR', 'GBP', 'EUR']
         && data.defaultDeliveryFee is number && data.defaultDeliveryFee >= 0 && data.defaultDeliveryFee <= 1000000
         && data.orderPrefix is string && data.orderPrefix.size() <= 16
         && data.nextOrderSeq is number && data.nextOrderSeq >= 1 && data.nextOrderSeq <= 100000000
-        && data.defaultMsgLang in ['roman', 'english', 'urdu']
+        && data.defaultMsgLang in ['roman', 'english', 'urdu', 'arabic', 'hindi', 'spanish']
+        && (!('products' in data) || isValidCatalogList(data.products))
         && (!('webhookKey' in data) || isValidHookKey(data.webhookKey))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -113,18 +139,21 @@ service cloud.firestore {
     // Validation blueprint: MessageTemplate
     function isValidTemplate(data, userId, templateKey) {
       return data.keys().hasAll(['ownerId', 'key', 'roman', 'english', 'urdu', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'key', 'roman', 'english', 'urdu', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'key', 'roman', 'english', 'urdu', 'arabic', 'hindi', 'spanish', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == userId
         && data.key is string && data.key == templateKey
         && data.key in ['confirmation', 'reminder', 'dispatched', 'out_for_delivery', 'delivered', 'cancelled']
         && data.roman is string && data.roman.size() <= 2000
         && data.english is string && data.english.size() <= 2000
         && data.urdu is string && data.urdu.size() <= 2000
+        && (!('arabic' in data) || (data.arabic is string && data.arabic.size() <= 2000))
+        && (!('hindi' in data) || (data.hindi is string && data.hindi.size() <= 2000))
+        && (!('spanish' in data) || (data.spanish is string && data.spanish.size() <= 2000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    // Validation blueprint: OrderConfirmation (split zero-PII public-capability record)
+    // Validation blueprint: OrderConfirmation (split zero-PII public-capability record for confirm + tracking)
     function isValidOrderConfirmation(data) {
       return data.keys().hasAll([
           'ownerId', 'orderId', 'orderNumber', 'shopName', 'customerFirstName',
@@ -132,19 +161,25 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'orderId', 'orderNumber', 'shopName', 'customerFirstName',
-          'itemsSummary', 'totalDisplay', 'paymentMethod', 'city', 'status',
-          'respondedAt', 'createdAt', 'updatedAt'
+          'ownerId', 'orderId', 'orderNumber', 'shopName', 'shopLogoUrl',
+          'deliveryEstimate', 'customerFirstName', 'itemsSummary', 'totalDisplay',
+          'paymentMethod', 'city', 'courier', 'trackingNumber', 'fulfillmentStatus',
+          'status', 'respondedAt', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && isValidId(data.orderId)
         && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 40
         && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120
+        && (!('shopLogoUrl' in data) || isSafeHttpsUrl(data.shopLogoUrl))
+        && (!('deliveryEstimate' in data) || (data.deliveryEstimate is string && data.deliveryEstimate.size() <= 80))
         && data.customerFirstName is string && data.customerFirstName.size() >= 1 && data.customerFirstName.size() <= 60
         && data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 1000
         && data.totalDisplay is string && data.totalDisplay.size() >= 1 && data.totalDisplay.size() <= 60
         && data.paymentMethod in ['COD', 'Bank Transfer', 'EasyPaisa / JazzCash', 'Paid Online']
         && data.city is string && data.city.size() <= 80
+        && (!('courier' in data) || (data.courier is string && data.courier.size() <= 60))
+        && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 80))
+        && (!('fulfillmentStatus' in data) || data.fulfillmentStatus in ['pending', 'sent', 'confirmed', 'packed', 'dispatched', 'delivered', 'cancelled'])
         && data.status in ['pending', 'confirmed', 'cancelled']
         && (!('respondedAt' in data) || data.respondedAt is timestamp)
         && data.createdAt is timestamp
@@ -164,7 +199,7 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // Validation blueprint: StoreHook & IncomingOrder (website webhook + public order form)
+    // Validation blueprint: StoreHook & IncomingOrder (website webhook + branded public order form + catalog)
     function isValidHookKey(hookKey) {
       return hookKey is string && hookKey.size() == 35 && hookKey.matches('^wh_[a-f0-9]{32}$');
     }
@@ -175,15 +210,20 @@ service cloud.firestore {
           'enabled', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'shopName', 'currency', 'defaultDeliveryFee',
-          'shopPhone', 'countryCode', 'enabled', 'createdAt', 'updatedAt'
+          'ownerId', 'shopName', 'shopLogoUrl', 'shopTagline', 'deliveryEstimate',
+          'currency', 'defaultDeliveryFee', 'shopPhone', 'countryCode', 'products',
+          'enabled', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120
+        && (!('shopLogoUrl' in data) || isSafeHttpsUrl(data.shopLogoUrl))
+        && (!('shopTagline' in data) || (data.shopTagline is string && data.shopTagline.size() <= 160))
+        && (!('deliveryEstimate' in data) || (data.deliveryEstimate is string && data.deliveryEstimate.size() <= 80))
         && data.currency in ['PKR', 'INR', 'USD', 'AED', 'SAR', 'GBP', 'EUR']
         && data.defaultDeliveryFee is number && data.defaultDeliveryFee >= 0 && data.defaultDeliveryFee <= 1000000
         && (!('shopPhone' in data) || (data.shopPhone is string && data.shopPhone.size() <= 32))
         && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.matches('^[0-9]{1,5}$')))
+        && (!('products' in data) || isValidCatalogList(data.products))
         && data.enabled is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -233,9 +273,9 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'shopName', 'shopPhone', 'countryCode', 'currency',
-          'defaultDeliveryFee', 'orderPrefix', 'nextOrderSeq', 'defaultMsgLang',
-          'webhookKey', 'updatedAt'
+          'shopName', 'shopPhone', 'shopLogoUrl', 'shopTagline', 'deliveryEstimate',
+          'countryCode', 'currency', 'defaultDeliveryFee', 'orderPrefix',
+          'nextOrderSeq', 'defaultMsgLang', 'products', 'webhookKey', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
 
@@ -291,19 +331,16 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'roman', 'english', 'urdu', 'updatedAt'
+            'roman', 'english', 'urdu', 'arabic', 'hindi', 'spanish', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(templateKey) && isOwner(userId);
       }
     }
 
-    // Split public-capability collection for 1-tap customer order confirmation (zero phone/address PII)
+    // Split public-capability collection for 1-tap customer order confirmation & live tracking (zero phone/address PII)
     match /confirmations/{token} {
-      // Single-doc get allowed only when presenting the exact unguessable >=20-char token
       allow get: if isValidConfirmToken(token);
-      // Only the verified seller can list their own confirmations to sync responses live
       allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
-      // Only the verified owner of the referenced order can create a pending confirmation link
       allow create: if isValidConfirmToken(token)
         && isVerified()
         && isValidOrderConfirmation(incoming())
@@ -314,9 +351,6 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/users/$(request.auth.uid)/orders/$(incoming().orderId))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)/orders/$(incoming().orderId)).data.ownerId == request.auth.uid;
-      // Split update into strict named actions:
-      // 1) One-time customer response (terminal lock: pending -> confirmed|cancelled only)
-      // 2) Owner sync/update of summary fields or status
       allow update: if isValidConfirmToken(token)
         && isValidOrderConfirmation(incoming())
         && incoming().ownerId == existing().ownerId
@@ -334,8 +368,10 @@ service cloud.firestore {
             isVerified()
             && existing().ownerId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'orderNumber', 'shopName', 'customerFirstName', 'itemsSummary',
-              'totalDisplay', 'paymentMethod', 'city', 'status', 'updatedAt'
+              'orderNumber', 'shopName', 'shopLogoUrl', 'deliveryEstimate',
+              'customerFirstName', 'itemsSummary', 'totalDisplay', 'paymentMethod',
+              'city', 'courier', 'trackingNumber', 'fulfillmentStatus',
+              'status', 'updatedAt'
             ])
           )
         );
@@ -346,9 +382,7 @@ service cloud.firestore {
 
     // Zero-PII lookup mapping hashed WhatsApp Cloud API message IDs to confirmation tokens
     match /waMessages/{msgKey} {
-      // Single-doc get only when presenting exact SHA-256 hash of a WhatsApp message ID
       allow get: if isValidWaMessageKey(msgKey);
-      // Listing/scraping strictly forbidden
       allow list: if false;
       allow create: if isValidWaMessageKey(msgKey)
         && isVerified()
@@ -363,7 +397,7 @@ service cloud.firestore {
         && existing().ownerId == request.auth.uid;
     }
 
-    // Split zero-PII capability record for incoming website webhooks & public order form
+    // Split zero-PII capability record for incoming website webhooks, branded order form & product catalog
     match /storeHooks/{hookKey} {
       allow get: if isValidHookKey(hookKey);
       allow list: if false;
@@ -381,7 +415,9 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'shopName', 'currency', 'defaultDeliveryFee', 'shopPhone', 'countryCode', 'enabled', 'updatedAt'
+          'shopName', 'shopLogoUrl', 'shopTagline', 'deliveryEstimate',
+          'currency', 'defaultDeliveryFee', 'shopPhone', 'countryCode',
+          'products', 'enabled', 'updatedAt'
         ]);
       allow delete: if isValidHookKey(hookKey)
         && isVerified()

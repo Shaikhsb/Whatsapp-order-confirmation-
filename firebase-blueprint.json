@@ -2,12 +2,15 @@
   "entities": {
     "ShopConfig": {
       "title": "ShopConfig",
-      "description": "Shop profile, default currency, delivery fee, order numbering, and messaging preferences owned by a single user.",
+      "description": "Shop profile, branding, product catalog, default currency, delivery fee, order numbering, and messaging preferences owned by a single user.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128 },
         "shopName": { "type": "string", "maxLength": 120 },
         "shopPhone": { "type": "string", "maxLength": 32 },
+        "shopLogoUrl": { "type": "string", "maxLength": 500, "pattern": "^(https://.*)?$" },
+        "shopTagline": { "type": "string", "maxLength": 160 },
+        "deliveryEstimate": { "type": "string", "maxLength": 80 },
         "countryCode": { "type": "string", "maxLength": 6, "pattern": "^[0-9]{1,5}$" },
         "currency": {
           "type": "string",
@@ -18,7 +21,11 @@
         "nextOrderSeq": { "type": "number" },
         "defaultMsgLang": {
           "type": "string",
-          "enum": ["roman", "english", "urdu"]
+          "enum": ["roman", "english", "urdu", "arabic", "hindi", "spanish"]
+        },
+        "products": {
+          "type": "array",
+          "description": "Bounded catalog of up to 30 products displayed on the seller's public order form."
         },
         "webhookKey": { "type": "string", "maxLength": 64, "pattern": "^wh_[a-f0-9]{32}$" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -107,7 +114,7 @@
     },
     "MessageTemplate": {
       "title": "MessageTemplate",
-      "description": "Customizable WhatsApp message templates in Roman Urdu, English, and Urdu owned by a single user.",
+      "description": "Customizable WhatsApp message templates in English, Roman Urdu, Urdu, Arabic, Hindi, and Spanish owned by a single user.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128 },
@@ -125,6 +132,9 @@
         "roman": { "type": "string", "maxLength": 2000 },
         "english": { "type": "string", "maxLength": 2000 },
         "urdu": { "type": "string", "maxLength": 2000 },
+        "arabic": { "type": "string", "maxLength": 2000 },
+        "hindi": { "type": "string", "maxLength": 2000 },
+        "spanish": { "type": "string", "maxLength": 2000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -132,13 +142,15 @@
     },
     "OrderConfirmation": {
       "title": "OrderConfirmation",
-      "description": "Sanitized, unguessable token-gated summary allowing a customer to confirm or cancel one order via a 1-tap link without exposing phone, full address, or other orders.",
+      "description": "Sanitized, unguessable token-gated summary allowing a customer to confirm, cancel, or track one order without exposing phone, full address, or other orders.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128 },
         "orderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "orderNumber": { "type": "string", "maxLength": 40 },
         "shopName": { "type": "string", "maxLength": 120 },
+        "shopLogoUrl": { "type": "string", "maxLength": 500, "pattern": "^(https://.*)?$" },
+        "deliveryEstimate": { "type": "string", "maxLength": 80 },
         "customerFirstName": { "type": "string", "maxLength": 60 },
         "itemsSummary": { "type": "string", "maxLength": 1000 },
         "totalDisplay": { "type": "string", "maxLength": 60 },
@@ -147,6 +159,20 @@
           "enum": ["COD", "Bank Transfer", "EasyPaisa / JazzCash", "Paid Online"]
         },
         "city": { "type": "string", "maxLength": 80 },
+        "courier": { "type": "string", "maxLength": 60 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "fulfillmentStatus": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "sent",
+            "confirmed",
+            "packed",
+            "dispatched",
+            "delivered",
+            "cancelled"
+          ]
+        },
         "status": {
           "type": "string",
           "enum": ["pending", "confirmed", "cancelled"]
@@ -183,11 +209,14 @@
     },
     "StoreHook": {
       "title": "StoreHook",
-      "description": "Unguessable capability record for receiving website webhook orders and displaying the seller's public order form. Contains no seller phone, email, or customer PII.",
+      "description": "Unguessable capability record for receiving website webhook orders and displaying the seller's branded public order form and product catalog. Contains no customer PII.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128 },
         "shopName": { "type": "string", "maxLength": 120 },
+        "shopLogoUrl": { "type": "string", "maxLength": 500, "pattern": "^(https://.*)?$" },
+        "shopTagline": { "type": "string", "maxLength": 160 },
+        "deliveryEstimate": { "type": "string", "maxLength": 80 },
         "currency": {
           "type": "string",
           "enum": ["PKR", "INR", "USD", "AED", "SAR", "GBP", "EUR"]
@@ -195,6 +224,10 @@
         "defaultDeliveryFee": { "type": "number" },
         "shopPhone": { "type": "string", "maxLength": 32 },
         "countryCode": { "type": "string", "maxLength": 6, "pattern": "^[0-9]{1,5}$" },
+        "products": {
+          "type": "array",
+          "description": "Bounded catalog of up to 30 products for the public order form."
+        },
         "enabled": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -276,7 +309,7 @@
     },
     "/confirmations/{token}": {
       "schema": { "$ref": "#/entities/OrderConfirmation" },
-      "description": "Split public-capability collection keyed by unguessable 128-bit random tokens so customers can confirm/cancel their own single order without accessing private order records."
+      "description": "Split public-capability collection keyed by unguessable 128-bit random tokens so customers can confirm, cancel, or track their own single order without accessing private order records."
     },
     "/waMessages/{msgKey}": {
       "schema": { "$ref": "#/entities/WaMessageLink" },
@@ -284,7 +317,7 @@
     },
     "/storeHooks/{hookKey}": {
       "schema": { "$ref": "#/entities/StoreHook" },
-      "description": "Split zero-PII capability record keyed by unguessable wh_ tokens for receiving website orders."
+      "description": "Split zero-PII capability record keyed by unguessable wh_ tokens for receiving website orders and serving branded catalog."
     },
     "/incomingOrders/{orderKey}": {
       "schema": { "$ref": "#/entities/IncomingOrder" },

@@ -16,6 +16,7 @@ import {
 import {
   DEFAULT_SETTINGS,
   calcOrderTotal,
+  type CatalogProduct,
   type ConfirmationStatus,
   type CurrencyCode,
   type IncomingOrderRecord,
@@ -32,10 +33,35 @@ import {
   type TemplateStore,
 } from '../types';
 import { DEFAULT_TEMPLATES, formatCurrencyAmount } from './templates';
+import { getSafeHttpsUrl } from './regions';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
-function clampStr(val: string, max: number): string {
+function clampStr(val: string | undefined, max: number): string {
   return (val || '').trim().slice(0, max);
+}
+
+export function sanitizeCatalogProducts(products: CatalogProduct[] | undefined): CatalogProduct[] {
+  if (!Array.isArray(products)) return [];
+  const out: CatalogProduct[] = [];
+  for (const p of products.slice(0, 30)) {
+    const name = clampStr(p?.name, 120);
+    if (!name) continue;
+    const rawId = (p?.id || `prd_${Date.now()}_${out.length}`)
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64);
+    const clean: CatalogProduct = {
+      id: rawId || `prd_${out.length + 1}`,
+      name,
+      price: Math.min(100000000, Math.max(0, Number(p?.price) || 0)),
+      available: typeof p?.available === 'boolean' ? p.available : true,
+    };
+    const img = getSafeHttpsUrl(p?.imageUrl);
+    if (img) clean.imageUrl = img.slice(0, 500);
+    const desc = clampStr(p?.description, 200);
+    if (desc) clean.description = desc;
+    out.push(clean);
+  }
+  return out;
 }
 
 export async function fetchUserShopConfig(uid: string): Promise<ShopSettings> {
@@ -49,6 +75,12 @@ export async function fetchUserShopConfig(uid: string): Promise<ShopSettings> {
     return {
       shopName: typeof d.shopName === 'string' ? d.shopName : DEFAULT_SETTINGS.shopName,
       shopPhone: typeof d.shopPhone === 'string' ? d.shopPhone : '',
+      shopLogoUrl: typeof d.shopLogoUrl === 'string' ? getSafeHttpsUrl(d.shopLogoUrl) : '',
+      shopTagline: typeof d.shopTagline === 'string' ? d.shopTagline : '',
+      deliveryEstimate:
+        typeof d.deliveryEstimate === 'string'
+          ? d.deliveryEstimate
+          : DEFAULT_SETTINGS.deliveryEstimate,
       countryCode: typeof d.countryCode === 'string' ? d.countryCode : DEFAULT_SETTINGS.countryCode,
       currency: d.currency || DEFAULT_SETTINGS.currency,
       defaultDeliveryFee:
@@ -59,6 +91,7 @@ export async function fetchUserShopConfig(uid: string): Promise<ShopSettings> {
       nextOrderSeq:
         typeof d.nextOrderSeq === 'number' ? d.nextOrderSeq : DEFAULT_SETTINGS.nextOrderSeq,
       defaultMsgLang: (d.defaultMsgLang as MsgLang) || DEFAULT_SETTINGS.defaultMsgLang,
+      products: sanitizeCatalogProducts(d.products as CatalogProduct[] | undefined),
       webhookKey: typeof d.webhookKey === 'string' ? d.webhookKey : undefined,
     };
   } catch (err) {
@@ -74,12 +107,16 @@ export async function saveUserShopConfig(uid: string, settings: ShopSettings): P
     const sanitized: Record<string, unknown> = {
       shopName: clampStr(settings.shopName, 120) || 'My Online Store',
       shopPhone: clampStr(settings.shopPhone, 32),
+      shopLogoUrl: getSafeHttpsUrl(settings.shopLogoUrl).slice(0, 500),
+      shopTagline: clampStr(settings.shopTagline, 160),
+      deliveryEstimate: clampStr(settings.deliveryEstimate, 80),
       countryCode: (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92',
       currency: settings.currency,
       defaultDeliveryFee: Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0)),
       orderPrefix: clampStr(settings.orderPrefix, 16),
       nextOrderSeq: Math.min(100000000, Math.max(1, Math.floor(Number(settings.nextOrderSeq) || 1))),
       defaultMsgLang: settings.defaultMsgLang,
+      products: sanitizeCatalogProducts(settings.products),
       updatedAt: serverTimestamp(),
     };
     if (settings.webhookKey && /^wh_[a-f0-9]{32}$/.test(settings.webhookKey)) {
@@ -144,16 +181,15 @@ export async function fetchUserOrders(uid: string): Promise<Order[]> {
 }
 
 function sanitizeItems(items: Order['items']) {
-  const clean = items
-    .slice(0, 50)
-    .map((it) => ({
-      id: (it.id || `it_${Math.random().toString(36).slice(2, 8)}`)
+  const clean = items.slice(0, 50).map((it) => ({
+    id:
+      (it.id || `it_${Math.random().toString(36).slice(2, 8)}`)
         .replace(/[^a-zA-Z0-9_-]/g, '')
         .slice(0, 64) || 'item_1',
-      name: clampStr(it.name, 150) || 'Item',
-      qty: Math.min(10000, Math.max(1, Number(it.qty) || 1)),
-      price: Math.min(100000000, Math.max(0, Number(it.price) || 0)),
-    }));
+    name: clampStr(it.name, 150) || 'Item',
+    qty: Math.min(10000, Math.max(1, Number(it.qty) || 1)),
+    price: Math.min(100000000, Math.max(0, Number(it.price) || 0)),
+  }));
   if (clean.length === 0) {
     clean.push({ id: 'item_1', name: 'Order Item', qty: 1, price: 0 });
   }
@@ -294,6 +330,9 @@ export async function fetchUserTemplates(uid: string): Promise<TemplateStore> {
           roman: typeof d.roman === 'string' ? d.roman : merged[k].roman,
           english: typeof d.english === 'string' ? d.english : merged[k].english,
           urdu: typeof d.urdu === 'string' ? d.urdu : merged[k].urdu,
+          arabic: typeof d.arabic === 'string' ? d.arabic : merged[k].arabic,
+          hindi: typeof d.hindi === 'string' ? d.hindi : merged[k].hindi,
+          spanish: typeof d.spanish === 'string' ? d.spanish : merged[k].spanish,
         };
       }
     });
@@ -316,6 +355,9 @@ export async function saveUserTemplate(
       roman: (values.roman || '').slice(0, 2000),
       english: (values.english || '').slice(0, 2000),
       urdu: (values.urdu || '').slice(0, 2000),
+      arabic: (values.arabic || '').slice(0, 2000),
+      hindi: (values.hindi || '').slice(0, 2000),
+      spanish: (values.spanish || '').slice(0, 2000),
       updatedAt: serverTimestamp(),
     };
     if (snap.exists()) {
@@ -348,6 +390,14 @@ export function buildConfirmUrl(token: string): string {
   return `${origin}/?confirm=${encodeURIComponent(token)}`;
 }
 
+export function buildTrackingUrl(token: string): string {
+  const origin =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : 'https://whatsapp-order-confirmation.vercel.app';
+  return `${origin}/?track=${encodeURIComponent(token)}`;
+}
+
 function mapOrderStatusToConfirmationStatus(status: OrderStatus): ConfirmationStatus {
   if (status === 'cancelled') return 'cancelled';
   if (status === 'pending' || status === 'sent') return 'pending';
@@ -358,21 +408,21 @@ function buildConfirmationSummary(order: Order, settings: ShopSettings) {
   const firstName =
     clampStr((order.customerName || 'Customer').split(/\s+/)[0] || 'Customer', 60) || 'Customer';
   const itemsSummary =
-    clampStr(
-      order.items
-        .map((i) => `${i.qty}× ${i.name}`)
-        .join('\n'),
-      1000
-    ) || 'Order Item';
+    clampStr(order.items.map((i) => `${i.qty}× ${i.name}`).join('\n'), 1000) || 'Order Item';
   const totalDisplay = clampStr(formatCurrencyAmount(calcOrderTotal(order), settings), 60) || '0';
   return {
     orderNumber: clampStr(order.orderNumber, 40) || 'ORD-1',
     shopName: clampStr(settings.shopName, 120) || 'Online Store',
+    shopLogoUrl: getSafeHttpsUrl(settings.shopLogoUrl).slice(0, 500),
+    deliveryEstimate: clampStr(settings.deliveryEstimate, 80),
     customerFirstName: firstName,
     itemsSummary,
     totalDisplay,
     paymentMethod: order.paymentMethod,
     city: clampStr(order.city, 80),
+    courier: clampStr(order.courier, 60),
+    trackingNumber: clampStr(order.trackingNumber, 80),
+    fulfillmentStatus: order.status,
   };
 }
 
@@ -380,7 +430,7 @@ export async function ensureOrderConfirmation(
   uid: string,
   order: Order,
   settings: ShopSettings
-): Promise<{ token: string; url: string; created: boolean }> {
+): Promise<{ token: string; url: string; trackUrl: string; created: boolean }> {
   const existingToken =
     order.confirmToken && /^[a-zA-Z0-9_-]{20,64}$/.test(order.confirmToken)
       ? order.confirmToken
@@ -404,7 +454,6 @@ export async function ensureOrderConfirmation(
       });
     } else {
       const currentData = snap.data();
-      // Preserve customer's confirmed/cancelled status if seller's order is still pending/sent
       const nextStatus: ConfirmationStatus =
         (order.status === 'pending' || order.status === 'sent') &&
         (currentData.status === 'confirmed' || currentData.status === 'cancelled')
@@ -424,7 +473,12 @@ export async function ensureOrderConfirmation(
       });
     }
 
-    return { token, url: buildConfirmUrl(token), created: !existingToken };
+    return {
+      token,
+      url: buildConfirmUrl(token),
+      trackUrl: buildTrackingUrl(token),
+      created: !existingToken,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -432,17 +486,23 @@ export async function ensureOrderConfirmation(
 
 export async function syncOrderConfirmationStatus(
   token: string | undefined,
-  status: OrderStatus
+  status: OrderStatus,
+  courier?: string,
+  trackingNumber?: string
 ): Promise<void> {
   if (!token || !/^[a-zA-Z0-9_-]{20,64}$/.test(token)) return;
   try {
     const ref = doc(db, 'confirmations', token);
     const snap = await getDoc(ref);
     if (!snap.exists()) return;
-    await updateDoc(ref, {
+    const payload: Record<string, unknown> = {
       status: mapOrderStatusToConfirmationStatus(status),
+      fulfillmentStatus: status,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (courier !== undefined) payload.courier = clampStr(courier, 60);
+    if (trackingNumber !== undefined) payload.trackingNumber = clampStr(trackingNumber, 80);
+    await updateDoc(ref, payload);
   } catch {
     // Non-critical mirror sync failure should not block seller status change
   }
@@ -453,7 +513,7 @@ export async function deleteOrderConfirmation(token: string | undefined): Promis
   try {
     await deleteDoc(doc(db, 'confirmations', token));
   } catch {
-    // Non-critical cleanup failure should not block deleting the order
+    // Non-critical cleanup failure
   }
 }
 
@@ -471,11 +531,16 @@ export async function fetchCustomerConfirmation(
       orderId: String(d.orderId || ''),
       orderNumber: String(d.orderNumber || ''),
       shopName: String(d.shopName || 'Online Store'),
+      shopLogoUrl: typeof d.shopLogoUrl === 'string' ? getSafeHttpsUrl(d.shopLogoUrl) : '',
+      deliveryEstimate: typeof d.deliveryEstimate === 'string' ? d.deliveryEstimate : '',
       customerFirstName: String(d.customerFirstName || 'Customer'),
       itemsSummary: String(d.itemsSummary || ''),
       totalDisplay: String(d.totalDisplay || ''),
       paymentMethod: d.paymentMethod || 'COD',
       city: String(d.city || ''),
+      courier: typeof d.courier === 'string' ? d.courier : '',
+      trackingNumber: typeof d.trackingNumber === 'string' ? d.trackingNumber : '',
+      fulfillmentStatus: (d.fulfillmentStatus as OrderStatus) || undefined,
       status: (d.status as ConfirmationStatus) || 'pending',
     };
   } catch (err) {
@@ -561,7 +626,7 @@ export async function saveWaMessageLink(
       createdAt: serverTimestamp(),
     });
   } catch {
-    // Non-critical lookup write; native button taps still work even without this link
+    // Non-critical lookup write
   }
 }
 
@@ -592,19 +657,31 @@ export async function ensureStoreHook(
     const ref = doc(db, 'storeHooks', hookKey);
     const snap = await getDoc(ref);
     const shopName = clampStr(settings.shopName, 120) || 'Online Store';
+    const shopLogoUrl = getSafeHttpsUrl(settings.shopLogoUrl).slice(0, 500);
+    const shopTagline = clampStr(settings.shopTagline, 160);
+    const deliveryEstimate = clampStr(settings.deliveryEstimate, 80);
     const defaultDeliveryFee = Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0));
     const shopPhone = clampStr(settings.shopPhone, 32);
     const countryCode = (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92';
+    const products = sanitizeCatalogProducts(settings.products);
     let enabled = true;
+
+    const hookData = {
+      shopName,
+      shopLogoUrl,
+      shopTagline,
+      deliveryEstimate,
+      currency: settings.currency,
+      defaultDeliveryFee,
+      shopPhone,
+      countryCode,
+      products,
+    };
 
     if (!snap.exists()) {
       await setDoc(ref, {
         ownerId: uid,
-        shopName,
-        currency: settings.currency,
-        defaultDeliveryFee,
-        shopPhone,
-        countryCode,
+        ...hookData,
         enabled: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -613,11 +690,7 @@ export async function ensureStoreHook(
       const d = snap.data();
       enabled = typeof d.enabled === 'boolean' ? d.enabled : true;
       await updateDoc(ref, {
-        shopName,
-        currency: settings.currency,
-        defaultDeliveryFee,
-        shopPhone,
-        countryCode,
+        ...hookData,
         enabled,
         updatedAt: serverTimestamp(),
       });
@@ -635,11 +708,7 @@ export async function ensureStoreHook(
     return {
       hookKey,
       ownerId: uid,
-      shopName,
-      currency: settings.currency,
-      defaultDeliveryFee,
-      shopPhone,
-      countryCode,
+      ...hookData,
       enabled,
     };
   } catch (err) {
@@ -654,18 +723,26 @@ export async function regenerateStoreHook(
 ): Promise<StoreHookDoc> {
   const newKey = generateHookKey();
   const shopName = clampStr(settings.shopName, 120) || 'Online Store';
+  const shopLogoUrl = getSafeHttpsUrl(settings.shopLogoUrl).slice(0, 500);
+  const shopTagline = clampStr(settings.shopTagline, 160);
+  const deliveryEstimate = clampStr(settings.deliveryEstimate, 80);
   const defaultDeliveryFee = Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0));
   const shopPhone = clampStr(settings.shopPhone, 32);
   const countryCode = (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92';
+  const products = sanitizeCatalogProducts(settings.products);
   const path = `storeHooks/${newKey}`;
   try {
     await setDoc(doc(db, 'storeHooks', newKey), {
       ownerId: uid,
       shopName,
+      shopLogoUrl,
+      shopTagline,
+      deliveryEstimate,
       currency: settings.currency,
       defaultDeliveryFee,
       shopPhone,
       countryCode,
+      products,
       enabled: true,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -683,10 +760,14 @@ export async function regenerateStoreHook(
       hookKey: newKey,
       ownerId: uid,
       shopName,
+      shopLogoUrl,
+      shopTagline,
+      deliveryEstimate,
       currency: settings.currency,
       defaultDeliveryFee,
       shopPhone,
       countryCode,
+      products,
       enabled: true,
     };
   } catch (err) {
@@ -718,10 +799,14 @@ export async function fetchPublicStoreHook(hookKey: string): Promise<StoreHookDo
       hookKey: snap.id,
       ownerId: String(d.ownerId || ''),
       shopName: String(d.shopName || 'Online Store'),
+      shopLogoUrl: typeof d.shopLogoUrl === 'string' ? getSafeHttpsUrl(d.shopLogoUrl) : '',
+      shopTagline: typeof d.shopTagline === 'string' ? d.shopTagline : '',
+      deliveryEstimate: typeof d.deliveryEstimate === 'string' ? d.deliveryEstimate : '',
       currency: (d.currency as CurrencyCode) || 'PKR',
       defaultDeliveryFee: Number(d.defaultDeliveryFee) || 0,
       shopPhone: typeof d.shopPhone === 'string' ? d.shopPhone : '',
       countryCode: typeof d.countryCode === 'string' ? d.countryCode : '92',
+      products: sanitizeCatalogProducts(d.products as CatalogProduct[] | undefined),
       enabled: Boolean(d.enabled),
     };
   } catch (err) {

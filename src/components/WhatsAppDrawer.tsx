@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, ExternalLink, Loader2, RotateCcw, Send, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Link2, Loader2, RotateCcw, Send, X } from 'lucide-react';
 import {
+  ALL_MSG_LANGS,
   ORDER_STATUS_META,
   type MsgLang,
   type Order,
@@ -15,10 +16,11 @@ import {
   buildWhatsAppUrl,
   cleanWhatsAppPhone,
   getMsgLangLabel,
+  isRtlMsgLang,
   renderTemplate,
 } from '../lib/templates';
 import { auth } from '../lib/firebase';
-import { ensureOrderConfirmation, saveWaMessageLink } from '../lib/firestoreStore';
+import { buildTrackingUrl, ensureOrderConfirmation, saveWaMessageLink } from '../lib/firestoreStore';
 import { t } from '../lib/i18n';
 
 interface WhatsAppDrawerProps {
@@ -49,13 +51,14 @@ export function WhatsAppDrawer({
   notify,
 }: WhatsAppDrawerProps) {
   const [templateKey, setTemplateKey] = useState<TemplateKey>(initialTemplate);
-  const [msgLang, setMsgLang] = useState<MsgLang>('english');
+  const [msgLang, setMsgLang] = useState<MsgLang>(settings.defaultMsgLang || 'english');
   const [messageText, setMessageText] = useState('');
   const [copied, setCopied] = useState(false);
   const [includeConfirmLink, setIncludeConfirmLink] = useState(false);
   const [confirmUrl, setConfirmUrl] = useState('');
   const [linkLoading, setLinkLoading] = useState(false);
   const [linkError, setLinkError] = useState(false);
+  const [copyingTrack, setCopyingTrack] = useState(false);
   const [waApiConfigured, setWaApiConfigured] = useState(false);
   const [sendingApi, setSendingApi] = useState(false);
   const [apiError, setApiError] = useState('');
@@ -171,20 +174,41 @@ export function WhatsAppDrawer({
   };
 
   const generatedMessage = useMemo(() => {
-    const raw = templates[templateKey]?.[msgLang] || '';
+    const raw = templates[templateKey]?.[msgLang] || templates[templateKey]?.english || '';
     const activeLink = includeConfirmLink ? confirmUrl : '';
-    let rendered = renderTemplate(raw, order, settings, activeLink);
+    const trackLink = order.confirmToken ? buildTrackingUrl(order.confirmToken) : '';
+    let rendered = renderTemplate(raw, order, settings, activeLink, trackLink);
     if (includeConfirmLink && activeLink && !raw.includes('{{confirm_link}}')) {
       const prompt =
         msgLang === 'roman'
           ? 'Ya 1 click mein auto-confirm karein:'
           : msgLang === 'urdu'
           ? 'یا صرف ایک کلک میں آرڈر کنفرم کریں:'
+          : msgLang === 'arabic'
+          ? 'أو أكد طلبك بنقرة واحدة:'
+          : msgLang === 'hindi'
+          ? 'या 1 क्लिक में ऑर्डर कन्फर्म करें:'
+          : msgLang === 'spanish'
+          ? 'O confirma tu pedido en 1 toque:'
           : 'Or confirm your order in 1 tap:';
       rendered = `${rendered.trim()}\n\n${prompt}\n${activeLink}`;
     }
     return rendered;
   }, [templateKey, msgLang, templates, order, settings, includeConfirmLink, confirmUrl]);
+
+  const handleCopyTrackingLink = async () => {
+    setCopyingTrack(true);
+    try {
+      const { token, trackUrl, created } = await ensureOrderConfirmation(uid, order, settings);
+      if (created) onConfirmTokenReady(order.id, token);
+      await navigator.clipboard.writeText(trackUrl);
+      notify('Order tracking link copied.');
+    } catch {
+      notify('Could not copy tracking link.');
+    } finally {
+      setCopyingTrack(false);
+    }
+  };
 
   useEffect(() => {
     setMessageText(generatedMessage);
@@ -253,28 +277,33 @@ export function WhatsAppDrawer({
               </select>
             </label>
 
-            <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+            <label className="space-y-1.5">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
                 {t(uiLang, 'Message Language', 'Message ki Zabaan')}
               </span>
-              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                {(['english', 'roman', 'urdu'] as MsgLang[]).map((l) => (
-                  <button
-                    key={l}
-                    type="button"
-                    onClick={() => setMsgLang(l)}
-                    className={`flex-1 px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      msgLang === l
-                        ? 'bg-white dark:bg-[#111820] text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
+              <select
+                value={msgLang}
+                onChange={(e) => setMsgLang(e.target.value as MsgLang)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
+              >
+                {ALL_MSG_LANGS.map((l) => (
+                  <option key={l} value={l}>
                     {getMsgLangLabel(l)}
-                  </button>
+                  </option>
                 ))}
-              </div>
-            </div>
+              </select>
+            </label>
           </div>
+
+          <button
+            type="button"
+            disabled={copyingTrack}
+            onClick={() => void handleCopyTrackingLink()}
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60"
+          >
+            {copyingTrack ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}
+            <span>{copyingTrack ? 'Preparing Tracking Link...' : 'Copy Live Order Tracking Link'}</span>
+          </button>
 
           {/* Official WhatsApp Button Mode vs Fallback Link */}
           {waApiConfigured ? (
@@ -333,10 +362,10 @@ export function WhatsAppDrawer({
             <textarea
               value={messageText}
               onChange={(e) => setMessageText(e.target.value)}
-              dir={msgLang === 'urdu' ? 'rtl' : 'ltr'}
+              dir={isRtlMsgLang(msgLang) ? 'rtl' : 'ltr'}
               rows={12}
               className={`w-full p-4 text-sm bg-[#ECFDF5] dark:bg-[#0D1E18] border border-emerald-200 dark:border-emerald-900/60 rounded-xl text-slate-900 dark:text-slate-100 resize-y focus:border-emerald-600 ${
-                msgLang === 'urdu' ? 'font-urdu text-right text-base' : 'leading-relaxed'
+                isRtlMsgLang(msgLang) ? 'text-right text-base leading-relaxed' : 'leading-relaxed'
               }`}
             />
 

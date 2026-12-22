@@ -12,6 +12,7 @@ import {
   formatCurrencyAmount,
 } from '../lib/templates';
 import { encodeQr, renderQrToSvg } from '../lib/qr';
+import { getPaymentLabel, getSafeHttpsUrl } from '../lib/regions';
 import { t } from '../lib/i18n';
 
 interface SlipModalProps {
@@ -25,6 +26,7 @@ export function SlipModal({ uiLang, order, settings, onClose }: SlipModalProps) 
   const subtotal = calcOrderSubtotal(order);
   const total = calcOrderTotal(order);
   const cleanPhone = cleanWhatsAppPhone(order.phone, settings.countryCode);
+  const logoUrl = getSafeHttpsUrl(settings.shopLogoUrl);
 
   const qrDataUrl = useMemo(() => {
     try {
@@ -67,15 +69,34 @@ export function SlipModal({ uiLang, order, settings, onClose }: SlipModalProps) 
             className="bg-white text-slate-900 p-6 rounded-lg border border-slate-300 space-y-4 font-sans"
           >
             <div className="flex items-start justify-between gap-4 border-b border-dashed border-slate-400 pb-3">
-              <div>
-                <h3 className="text-lg font-bold leading-tight">{settings.shopName}</h3>
-                {settings.shopPhone && (
-                  <p className="text-xs font-mono text-slate-600 mt-0.5">{settings.shopPhone}</p>
+              <div className="flex items-start gap-2.5 min-w-0">
+                {logoUrl && (
+                  <img
+                    src={logoUrl}
+                    alt={settings.shopName}
+                    className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
+                  />
                 )}
+                <div className="min-w-0">
+                  <h3 className="text-lg font-bold leading-tight">{settings.shopName}</h3>
+                  {settings.shopTagline && (
+                    <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                      {settings.shopTagline}
+                    </p>
+                  )}
+                  {settings.shopPhone && (
+                    <p className="text-xs font-mono text-slate-600 mt-0.5">{settings.shopPhone}</p>
+                  )}
+                </div>
               </div>
-              <div className="text-right font-mono">
+              <div className="text-right font-mono shrink-0">
                 <p className="text-sm font-bold">#{order.orderNumber}</p>
                 <p className="text-xs text-slate-600">{order.date}</p>
+                {settings.deliveryEstimate && (
+                  <p className="text-[10px] font-sans text-slate-500 mt-0.5">
+                    Est: {settings.deliveryEstimate}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -128,7 +149,11 @@ export function SlipModal({ uiLang, order, settings, onClose }: SlipModalProps) 
                 </div>
               )}
               <div className="flex justify-between text-base font-bold pt-2 border-t border-slate-900">
-                <span>{order.paymentStatus === 'Paid' ? 'PAID' : order.paymentMethod}</span>
+                <span>
+                  {order.paymentStatus === 'Paid'
+                    ? 'PAID'
+                    : getPaymentLabel(order.paymentMethod, settings.currency)}
+                </span>
                 <span>{formatCurrencyAmount(total, settings)}</span>
               </div>
             </div>
