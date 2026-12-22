@@ -551,10 +551,10 @@ export function OrdersDashboard({
               return (
                 <div
                   key={order.id}
-                  className="bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3"
+                  className="bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3 overflow-hidden"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
                           #{order.orderNumber}
@@ -563,7 +563,7 @@ export function OrdersDashboard({
                         <span>{order.date}</span>
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 break-words">
                           {order.customerName}
                         </h3>
                         {order.status !== 'cancelled' &&
@@ -574,7 +574,7 @@ export function OrdersDashboard({
                             </span>
                           )}
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums break-all">
                         {order.phone}
                         {order.city ? ` · ${order.city}` : ''}
                       </p>
@@ -589,57 +589,60 @@ export function OrdersDashboard({
                     </div>
                   </div>
 
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                  <p className="text-xs text-slate-600 dark:text-slate-400 break-words">
                     {order.items.map((i) => `${i.qty}× ${i.name}`).join(', ') || '—'}
                   </p>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <select
-                      value={order.status}
-                      onChange={(e) => onStatusChange(order.id, e.target.value as OrderStatus)}
-                      className={`text-xs font-medium bg-transparent border border-slate-200 dark:border-slate-700 rounded-md px-2 py-2 ${meta.textClass}`}
-                    >
-                      {(Object.keys(ORDER_STATUS_META) as OrderStatus[]).map((st) => (
-                        <option
-                          key={st}
-                          value={st}
-                          className="text-slate-900 dark:text-slate-100 bg-white dark:bg-[#111820]"
-                        >
-                          {t(uiLang, ORDER_STATUS_META[st].en, ORDER_STATUS_META[st].ur)}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <select
+                        value={order.status}
+                        onChange={(e) => onStatusChange(order.id, e.target.value as OrderStatus)}
+                        className={`min-w-0 flex-1 max-w-[170px] text-xs font-medium bg-transparent border border-slate-200 dark:border-slate-700 rounded-md px-2.5 py-2 ${meta.textClass}`}
+                      >
+                        {(Object.keys(ORDER_STATUS_META) as OrderStatus[]).map((st) => (
+                          <option
+                            key={st}
+                            value={st}
+                            className="text-slate-900 dark:text-slate-100 bg-white dark:bg-[#111820]"
+                          >
+                            {t(uiLang, ORDER_STATUS_META[st].en, ORDER_STATUS_META[st].ur)}
+                          </option>
+                        ))}
+                      </select>
 
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        onClick={() => onCopyTrackingLink(order)}
-                        aria-label="Copy tracking link"
-                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
-                      >
-                        <Link2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => onPrintSlip(order)}
-                        aria-label="Print slip"
-                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
-                      >
-                        <Printer className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => onEditOrder(order)}
-                        aria-label="Edit order"
-                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => onSendWhatsApp(order, getSuggestedTemplate(order.status))}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        <span>WhatsApp</span>
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => onCopyTrackingLink(order)}
+                          aria-label="Copy tracking link"
+                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                        >
+                          <Link2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => onPrintSlip(order)}
+                          aria-label="Print slip"
+                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                        >
+                          <Printer className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => onEditOrder(order)}
+                          aria-label="Edit order"
+                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
+
+                    <button
+                      onClick={() => onSendWhatsApp(order, getSuggestedTemplate(order.status))}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4 shrink-0" />
+                      <span>WhatsApp</span>
+                    </button>
                   </div>
                 </div>
               );

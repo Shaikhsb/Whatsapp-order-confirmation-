@@ -438,13 +438,13 @@ export function WhatsAppDrawer({
               </span>
             </button>
           )}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors shrink-0"
             >
-              {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+              {copied ? <Check className="w-4 h-4 text-emerald-600 shrink-0" /> : <Copy className="w-4 h-4 shrink-0" />}
               <span>{copied ? t(uiLang, 'Copied', 'Copy hua') : t(uiLang, 'Copy', 'Copy')}</span>
             </button>
 
@@ -464,20 +464,20 @@ export function WhatsAppDrawer({
                 }
                 notify(t(uiLang, 'Opened in WhatsApp.', 'WhatsApp mein khol diya gaya.'));
               }}
-              className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+              className={`flex-1 min-w-[160px] inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors text-center ${
                 waApiConfigured
                   ? 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                   : 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white'
               }`}
             >
-              <span>
+              <span className="truncate">
                 {includeConfirmLink && linkLoading && !confirmUrl
                   ? 'Preparing Link...'
                   : waApiConfigured
                   ? 'Open Normal WhatsApp'
                   : t(uiLang, 'Send on WhatsApp', 'WhatsApp par Bhein')}
               </span>
-              <ExternalLink className="w-4 h-4" />
+              <ExternalLink className="w-4 h-4 shrink-0" />
             </a>
           </div>
         </div>
