@@ -393,8 +393,8 @@ export function IntegrationsView({
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
                 {waConnected
-                  ? 'Official WhatsApp Cloud API is active. Send native Confirm Order / Cancel Order buttons directly inside WhatsApp.'
-                  : 'For native Confirm / Cancel buttons inside WhatsApp (no browser), add Meta WhatsApp Cloud API keys in Vercel. Without it, incoming orders still arrive live and open in normal WhatsApp in one tap.'}
+                  ? 'Official WhatsApp Cloud API is active. As soon as a customer places an order, an automatic confirmation message is sent from your store to their WhatsApp (even when this app is closed).'
+                  : 'For automatic Seller-to-Customer confirmation messages right after an order is placed (even when your app is closed), add your Meta WhatsApp Cloud API keys in Vercel (plus WHATSAPP_CONFIRM_TEMPLATE_NAME for first-time customers). Without it, orders arrive live here and you can send via WhatsApp in one tap.'}
               </p>
             </div>
           </div>

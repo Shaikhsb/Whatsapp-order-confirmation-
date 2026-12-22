@@ -24,6 +24,7 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
 
   const [submitting, setSubmitting] = useState(false);
   const [submittedOrderNo, setSubmittedOrderNo] = useState<string | null>(null);
+  const [autoConfirmSent, setAutoConfirmSent] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -76,7 +77,8 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
 
     setSubmitting(true);
     try {
-      const orderNumber = await submitPublicOrderForm(hook, {
+      const payload = {
+        source: 'form',
         customerName: customerName.trim(),
         phone: phone.trim(),
         city: city.trim(),
@@ -84,7 +86,47 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
         items: validItems,
         paymentMethod,
         notes: notes.trim(),
+      };
+
+      // Try server endpoint first so Seller -> Customer WhatsApp auto-confirmation runs immediately
+      try {
+        const res = await fetch(`/api/website-order?key=${encodeURIComponent(hook.hookKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const json = (await res.json()) as {
+            ok?: boolean;
+            orderNumber?: string;
+            autoConfirmSent?: boolean;
+            error?: string;
+          };
+          if (res.ok && json.ok && json.orderNumber) {
+            setAutoConfirmSent(Boolean(json.autoConfirmSent));
+            setSubmittedOrderNo(json.orderNumber);
+            return;
+          }
+          if (res.status === 400 || res.status === 403 || res.status === 404) {
+            setError(json.error || 'Could not submit your order right now.');
+            return;
+          }
+        }
+      } catch {
+        // Network or preview environment without serverless /api route — fall back to direct queue write
+      }
+
+      const orderNumber = await submitPublicOrderForm(hook, {
+        customerName: payload.customerName,
+        phone: payload.phone,
+        city: payload.city,
+        address: payload.address,
+        items: payload.items,
+        paymentMethod: payload.paymentMethod,
+        notes: payload.notes,
       });
+      setAutoConfirmSent(false);
       setSubmittedOrderNo(orderNumber);
     } catch {
       setError('Could not submit your order right now. Please try again.');
@@ -127,7 +169,9 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
               </p>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              You will receive a confirmation message on WhatsApp shortly.
+              {autoConfirmSent
+                ? `A confirmation message has been sent to your WhatsApp from ${hook.shopName}.`
+                : 'You will receive a confirmation message on WhatsApp shortly.'}
             </p>
           </div>
         ) : (

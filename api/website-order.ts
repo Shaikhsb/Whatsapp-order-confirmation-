@@ -105,7 +105,7 @@ interface NormalizedOrder {
   discount: number;
   paymentMethod: PaymentMethod;
   notes: string;
-  source: 'website' | 'shopify' | 'woocommerce' | 'test';
+  source: 'website' | 'shopify' | 'woocommerce' | 'form' | 'test';
 }
 
 function normalizeItems(rawItems: unknown, fallbackTotal: number): NormalizedItem[] {
@@ -235,8 +235,152 @@ function normalizeIncomingPayload(
     discount,
     paymentMethod: normalizePaymentMethod(str(body.paymentMethod ?? body.payment, 60)),
     notes: str(body.notes ?? body.note, 1000),
-    source: explicitSource === 'test' ? 'test' : 'website',
+    source:
+      explicitSource === 'test'
+        ? 'test'
+        : explicitSource === 'form'
+        ? 'form'
+        : 'website',
   };
+}
+
+function cleanTextForWhatsApp(raw: string, max: number): string {
+  return raw
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+function formatWhatsAppRecipient(rawPhone: string, countryCode: string): string {
+  const digits = rawPhone.replace(/\D/g, '');
+  const cc = countryCode.replace(/\D/g, '') || '92';
+  if (!digits) return '';
+  let formatted = digits;
+  if (digits.startsWith('00')) {
+    formatted = digits.slice(2);
+  } else if (digits.startsWith('0')) {
+    formatted = cc + digits.slice(1);
+  } else if (digits.length === 10 && !digits.startsWith(cc)) {
+    formatted = cc + digits;
+  }
+  if (formatted.length < 7 || formatted.length > 15) return '';
+  return formatted;
+}
+
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  PKR: 'Rs.',
+  INR: '₹',
+  USD: '$',
+  AED: 'AED',
+  SAR: 'SAR',
+  GBP: '£',
+  EUR: '€',
+};
+
+async function sendAutoConfirmationWhatsApp(params: {
+  shopName: string;
+  currency: string;
+  countryCode: string;
+  order: NormalizedOrder;
+}): Promise<{ sent: boolean; status: string }> {
+  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  if (!accessToken || !phoneNumberId) {
+    return { sent: false, status: 'not_configured' };
+  }
+  if (params.order.source === 'test') {
+    return { sent: false, status: 'skipped_test' };
+  }
+
+  const recipient = formatWhatsAppRecipient(params.order.phone, params.countryCode);
+  if (!recipient) {
+    return { sent: false, status: 'invalid_phone' };
+  }
+
+  const safeShop = cleanTextForWhatsApp(params.shopName, 80) || 'Online Store';
+  const safeFirstName =
+    cleanTextForWhatsApp(params.order.customerName.split(/\s+/)[0] || '', 40) || 'Customer';
+  const safeOrderNo = cleanTextForWhatsApp(params.order.orderNumber, 32) || 'New';
+  const sym = CURRENCY_SYMBOLS[params.currency] || params.currency || 'Rs.';
+
+  const subtotal = params.order.items.reduce((sum, it) => sum + it.qty * it.price, 0);
+  const grandTotal = Math.max(0, subtotal + params.order.deliveryFee - params.order.discount);
+  const totalDisplay = subtotal > 0 ? `${sym} ${Math.round(grandTotal).toLocaleString('en-US')}` : params.order.paymentMethod;
+
+  const templateName = process.env.WHATSAPP_CONFIRM_TEMPLATE_NAME?.trim();
+  const templateLang = process.env.WHATSAPP_CONFIRM_TEMPLATE_LANG?.trim() || 'en_US';
+
+  const waPayload = templateName
+    ? {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: recipient,
+        type: 'template',
+        template: {
+          name: templateName,
+          language: { code: templateLang },
+          components: [
+            {
+              type: 'body',
+              parameters: [
+                { type: 'text', text: safeFirstName },
+                { type: 'text', text: safeOrderNo },
+                { type: 'text', text: safeShop },
+                { type: 'text', text: totalDisplay },
+              ],
+            },
+          ],
+        },
+      }
+    : {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: recipient,
+        type: 'text',
+        text: {
+          preview_url: false,
+          body: [
+            `Hello ${safeFirstName}, thank you for ordering from *${safeShop}*!`,
+            '',
+            `Your order *#${safeOrderNo}* has been received.`,
+            subtotal > 0
+              ? `*Total (${params.order.paymentMethod}):* ${totalDisplay}`
+              : `*Payment Method:* ${params.order.paymentMethod}`,
+            '',
+            'Please reply *YES* to confirm your order or *NO* if you want to cancel.',
+          ].join('\n'),
+        },
+      };
+
+  try {
+    const metaRes = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(waPayload),
+      }
+    );
+
+    if (metaRes.ok) {
+      return { sent: true, status: templateName ? 'sent_template' : 'sent_text' };
+    }
+
+    const errJson = (await metaRes.json().catch(() => ({}))) as {
+      error?: { code?: number };
+    };
+    if (errJson.error?.code === 131047) {
+      return { sent: false, status: 'template_required_24h' };
+    }
+    return { sent: false, status: 'meta_api_error' };
+  } catch {
+    return { sent: false, status: 'network_error' };
+  }
 }
 
 function toFirestoreValue(val: unknown): Record<string, unknown> {
@@ -308,11 +452,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   const hookDoc = (await hookRes.json()) as {
     fields?: {
       ownerId?: { stringValue?: string };
+      shopName?: { stringValue?: string };
+      currency?: { stringValue?: string };
+      countryCode?: { stringValue?: string };
       enabled?: { booleanValue?: boolean };
       defaultDeliveryFee?: { integerValue?: string; doubleValue?: number };
     };
   };
   const ownerId = hookDoc.fields?.ownerId?.stringValue || '';
+  const shopName = hookDoc.fields?.shopName?.stringValue || 'Online Store';
+  const currency = hookDoc.fields?.currency?.stringValue || 'PKR';
+  const countryCode = hookDoc.fields?.countryCode?.stringValue || '92';
   const enabled = Boolean(hookDoc.fields?.enabled?.booleanValue);
   const feeField = hookDoc.fields?.defaultDeliveryFee;
   const defaultDeliveryFee = Number(feeField?.doubleValue ?? feeField?.integerValue ?? 0) || 0;
@@ -372,10 +522,19 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
+  const autoConfirm = await sendAutoConfirmationWhatsApp({
+    shopName,
+    currency,
+    countryCode,
+    order: normalized,
+  });
+
   sendJson(res, 200, {
     ok: true,
     received: true,
     orderNumber: normalized.orderNumber,
     source: normalized.source,
+    autoConfirmSent: autoConfirm.sent,
+    autoConfirmStatus: autoConfirm.status,
   });
 }
