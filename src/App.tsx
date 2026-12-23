@@ -998,7 +998,7 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
                 },
                 {
                   q: 'Can I print 4×6 thermal shipping labels?',
-                  a: 'Yes. Print single or batch 4×6 thermal labels directly, save them as high-resolution PNG images, or download printable HTML files.',
+                  a: 'Yes. Print single or batch 4×6 thermal labels directly, save them as high-resolution PNG images, or send order slips straight to WhatsApp.',
                 },
                 {
                   q: 'Do customers see live order tracking?',
@@ -1207,6 +1207,7 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
                 setOrderModalOpen(true);
               }}
               onOpenParser={() => setView('parser')}
+              onOpenSettings={() => setView('settings')}
               onEditOrder={(order) => {
                 setEditingOrder(order);
                 setPrefillDraft(null);
@@ -1299,6 +1300,7 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
           <OrderModal
             uiLang={uiLang}
             settings={settings}
+            existingOrders={orders}
             editingOrder={editingOrder}
             prefillDraft={prefillDraft}
             onClose={() => {

@@ -3,7 +3,11 @@ import {
   AlertTriangle,
   Bell,
   BellOff,
+  CheckCircle2,
+  Circle,
   ClipboardPaste,
+  Clock,
+  Crown,
   Download,
   ExternalLink,
   Link2,
@@ -39,6 +43,7 @@ interface OrdersDashboardProps {
   onToggleSound: () => void;
   onNewOrder: () => void;
   onOpenParser: () => void;
+  onOpenSettings?: () => void;
   onEditOrder: (order: Order) => void;
   onDeleteOrder: (id: string) => void;
   onStatusChange: (id: string, status: OrderStatus) => void;
@@ -80,6 +85,7 @@ export function OrdersDashboard({
   onToggleSound,
   onNewOrder,
   onOpenParser,
+  onOpenSettings,
   onEditOrder,
   onDeleteOrder,
   onStatusChange,
@@ -95,6 +101,22 @@ export function OrdersDashboard({
   const [query, setQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [guideDismissed, setGuideDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wa_order_quickstart_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const dismissGuide = () => {
+    setGuideDismissed(true);
+    try {
+      localStorage.setItem('wa_order_quickstart_dismissed', '1');
+    } catch {
+      // ignore storage restrictions
+    }
+  };
 
   const reviewByOrderId = useMemo(() => {
     const map: Record<string, CustomerReviewRecord> = {};
@@ -104,16 +126,53 @@ export function OrdersDashboard({
     return map;
   }, [reviews]);
 
-  const cancelledByPhone = useMemo(() => {
-    const map: Record<string, number> = {};
+  const phoneStats = useMemo(() => {
+    const map: Record<string, { cancelled: number; active: number }> = {};
     for (const o of orders) {
+      const key = normalizePhoneKey(o.phone);
+      if (!key) continue;
+      if (!map[key]) map[key] = { cancelled: 0, active: 0 };
       if (o.status === 'cancelled') {
-        const key = normalizePhoneKey(o.phone);
-        if (key) map[key] = (map[key] || 0) + 1;
+        map[key].cancelled += 1;
+      } else {
+        map[key].active += 1;
       }
     }
     return map;
   }, [orders]);
+
+  const staleSentCount = useMemo(() => {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    let count = 0;
+    for (const o of orders) {
+      if (o.status !== 'sent') continue;
+      const sentAt = o.lastMessagedAt || o.statusHistory?.sent || o.createdAt;
+      if (sentAt <= cutoff) count++;
+    }
+    return count;
+  }, [orders]);
+
+  const firstPendingOrder = useMemo(
+    () => orders.find((o) => o.status === 'pending') || orders[0] || null,
+    [orders]
+  );
+
+  const quickSteps = useMemo(() => {
+    const hasOrders = orders.length > 0;
+    const hasSent = orders.some((o) =>
+      o.status === 'sent' ||
+      o.status === 'confirmed' ||
+      o.status === 'packed' ||
+      o.status === 'dispatched' ||
+      o.status === 'delivered'
+    );
+    const hasStoreName =
+      Boolean(settings.shopName.trim()) &&
+      settings.shopName.trim().toLowerCase() !== 'my online store';
+    return { hasOrders, hasSent, hasStoreName, done: hasOrders && hasSent && hasStoreName };
+  }, [orders, settings.shopName]);
+
+  const showQuickStart = !guideDismissed && !quickSteps.done && orders.length <= 5;
 
   const metrics = useMemo(() => {
     let pending = 0;
@@ -273,6 +332,105 @@ export function OrdersDashboard({
         </div>
       </div>
 
+      {/* Dismissible 3-Step Quick Start Guide for New Sellers */}
+      {showQuickStart && (
+        <div className="bg-white dark:bg-[#111820] border border-emerald-200 dark:border-emerald-900/60 rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Quick Start Guide
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Get your first order confirmed in under a minute.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={dismissGuide}
+              aria-label="Dismiss quick start guide"
+              className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenParser}
+              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg border text-left text-xs transition-colors cursor-pointer ${
+                quickSteps.hasOrders
+                  ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              {quickSteps.hasOrders ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <Circle className="w-4 h-4 shrink-0 text-slate-400" />
+              )}
+              <span className="font-medium">1. Add or paste an order</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!firstPendingOrder}
+              onClick={() =>
+                firstPendingOrder &&
+                onSendWhatsApp(firstPendingOrder, getSuggestedTemplate(firstPendingOrder.status))
+              }
+              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg border text-left text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                quickSteps.hasSent
+                  ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              {quickSteps.hasSent ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <Circle className="w-4 h-4 shrink-0 text-slate-400" />
+              )}
+              <span className="font-medium">2. Send WhatsApp confirm</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenSettings?.()}
+              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg border text-left text-xs transition-colors cursor-pointer ${
+                quickSteps.hasStoreName
+                  ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              {quickSteps.hasStoreName ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <Circle className="w-4 h-4 shrink-0 text-slate-400" />
+              )}
+              <span className="font-medium">3. Set your store name</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Follow-Up Banner when sent orders wait 24h+ */}
+      {staleSentCount > 0 && filter !== 'sent' && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs font-medium text-amber-900 dark:text-amber-200 min-w-0">
+            <Clock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              {staleSentCount} order{staleSentCount > 1 ? 's' : ''} awaiting confirmation for 24h+
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFilter('sent')}
+            className="text-xs font-semibold text-amber-900 dark:text-amber-200 underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Send reminders
+          </button>
+        </div>
+      )}
+
       {/* Filters & Search */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/80 rounded-lg overflow-x-auto">
@@ -368,13 +526,20 @@ export function OrdersDashboard({
               )}
             </p>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
             <button
               onClick={onNewOrder}
               className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors"
             >
               <Plus className="w-4 h-4" />
               <span>{t(uiLang, 'Add First Order', 'Pehla Order Likhain')}</span>
+            </button>
+            <button
+              onClick={onOpenParser}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111820] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <ClipboardPaste className="w-4 h-4" />
+              <span>Paste WhatsApp Message</span>
             </button>
             <button
               onClick={onLoadSamples}
@@ -513,18 +678,37 @@ export function OrdersDashboard({
                             <span className="font-medium text-slate-900 dark:text-slate-100">
                               {order.customerName}
                             </span>
-                            {order.status !== 'cancelled' &&
-                              (cancelledByPhone[normalizePhoneKey(order.phone)] || 0) >= 1 && (
-                                <span
-                                  title="This phone number has previously cancelled order(s). Verify before shipping COD."
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900"
-                                >
-                                  <AlertTriangle className="w-2.5 h-2.5" />
-                                  <span>
-                                    {cancelledByPhone[normalizePhoneKey(order.phone)]} prev cancel
+                            {order.status !== 'cancelled' && (() => {
+                              const st = phoneStats[normalizePhoneKey(order.phone)];
+                              if (!st) return null;
+                              if (st.cancelled >= 1) {
+                                return (
+                                  <span
+                                    title="This phone number has previously cancelled order(s). Verify before shipping COD."
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900"
+                                  >
+                                    <AlertTriangle className="w-2.5 h-2.5" />
+                                    <span>{st.cancelled} prev cancel</span>
                                   </span>
-                                </span>
-                              )}
+                                );
+                              }
+                              if (st.active >= 3) {
+                                return (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-900">
+                                    <Crown className="w-2.5 h-2.5" />
+                                    <span>VIP</span>
+                                  </span>
+                                );
+                              }
+                              if (st.active >= 2) {
+                                return (
+                                  <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-sky-50 text-sky-800 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-900">
+                                    Repeat
+                                  </span>
+                                );
+                              }
+                              return null;
+                            })()}
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                             {order.phone}
@@ -546,13 +730,15 @@ export function OrdersDashboard({
                                 className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-400 hover:underline mt-0.5 font-mono truncate max-w-full"
                               >
                                 <span className="truncate">
-                                  {order.courier}: {order.trackingNumber}
+                                  {order.courier ? `${order.courier}: ` : 'Tracking: '}
+                                  {order.trackingNumber}
                                 </span>
                                 <ExternalLink className="w-3 h-3 shrink-0" />
                               </a>
                             ) : (
                               <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono truncate">
-                                {order.courier}: {order.trackingNumber}
+                                {order.courier ? `${order.courier}: ` : 'Tracking: '}
+                                {order.trackingNumber}
                               </div>
                             );
                           })()}
@@ -594,10 +780,18 @@ export function OrdersDashboard({
                               onClick={() =>
                                 onSendWhatsApp(order, getSuggestedTemplate(order.status))
                               }
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors mr-1"
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors mr-1 ${
+                                order.status === 'sent'
+                                  ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                                  : 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white'
+                              }`}
                             >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              <span>WhatsApp</span>
+                              {order.status === 'sent' ? (
+                                <Clock className="w-3.5 h-3.5" />
+                              ) : (
+                                <MessageCircle className="w-3.5 h-3.5" />
+                              )}
+                              <span>{order.status === 'sent' ? 'Remind' : 'WhatsApp'}</span>
                             </button>
 
                             <button
@@ -711,13 +905,34 @@ export function OrdersDashboard({
                           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 break-words">
                             {order.customerName}
                           </h3>
-                          {order.status !== 'cancelled' &&
-                            (cancelledByPhone[normalizePhoneKey(order.phone)] || 0) >= 1 && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900">
-                                <AlertTriangle className="w-2.5 h-2.5" />
-                                <span>Prev cancel</span>
-                              </span>
-                            )}
+                          {order.status !== 'cancelled' && (() => {
+                            const st = phoneStats[normalizePhoneKey(order.phone)];
+                            if (!st) return null;
+                            if (st.cancelled >= 1) {
+                              return (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900">
+                                  <AlertTriangle className="w-2.5 h-2.5" />
+                                  <span>Prev cancel</span>
+                                </span>
+                              );
+                            }
+                            if (st.active >= 3) {
+                              return (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-900">
+                                  <Crown className="w-2.5 h-2.5" />
+                                  <span>VIP</span>
+                                </span>
+                              );
+                            }
+                            if (st.active >= 2) {
+                              return (
+                                <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-sky-50 text-sky-800 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-900">
+                                  Repeat
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
                         <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums break-all">
                           {order.phone}
@@ -738,6 +953,29 @@ export function OrdersDashboard({
                   <p className="text-xs text-slate-600 dark:text-slate-400 break-words">
                     {order.items.map((i) => `${i.qty}× ${i.name}`).join(', ') || '—'}
                   </p>
+
+                  {order.trackingNumber && (() => {
+                    const trackHref = buildCourierTrackingUrl(order.courier, order.trackingNumber);
+                    return trackHref ? (
+                      <a
+                        href={trackHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-400 hover:underline font-mono truncate max-w-full"
+                      >
+                        <span className="truncate">
+                          {order.courier ? `${order.courier}: ` : 'Tracking: '}
+                          {order.trackingNumber}
+                        </span>
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                        {order.courier ? `${order.courier}: ` : 'Tracking: '}
+                        {order.trackingNumber}
+                      </div>
+                    );
+                  })()}
 
                   <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
@@ -787,10 +1025,18 @@ export function OrdersDashboard({
 
                     <button
                       onClick={() => onSendWhatsApp(order, getSuggestedTemplate(order.status))}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors"
+                      className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg text-white transition-colors ${
+                        order.status === 'sent'
+                          ? 'bg-amber-600 hover:bg-amber-700'
+                          : 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500'
+                      }`}
                     >
-                      <MessageCircle className="w-4 h-4 shrink-0" />
-                      <span>WhatsApp</span>
+                      {order.status === 'sent' ? (
+                        <Clock className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <MessageCircle className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{order.status === 'sent' ? 'Send Reminder on WhatsApp' : 'WhatsApp'}</span>
                     </button>
                   </div>
                 </div>

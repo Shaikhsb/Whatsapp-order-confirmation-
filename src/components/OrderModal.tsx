@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { MessageCircle, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, MessageCircle, Plus, Trash2, UserCheck, X } from 'lucide-react';
 import {
   COURIERS,
   ORDER_STATUS_META,
@@ -13,13 +13,14 @@ import {
   type UiLang,
 } from '../types';
 import { formatCurrencyAmount } from '../lib/templates';
-import { getRegionProfile } from '../lib/regions';
+import { getRegionProfile, normalizePhoneKey } from '../lib/regions';
 import { getTodayIso, t } from '../lib/i18n';
 import type { ParsedOrderDraft } from '../lib/parser';
 
 interface OrderModalProps {
   uiLang: UiLang;
   settings: ShopSettings;
+  existingOrders?: Order[];
   editingOrder?: Order | null;
   prefillDraft?: ParsedOrderDraft | null;
   onClose: () => void;
@@ -33,6 +34,7 @@ function makeId(prefix: string): string {
 export function OrderModal({
   uiLang,
   settings,
+  existingOrders = [],
   editingOrder,
   prefillDraft,
   onClose,
@@ -81,6 +83,27 @@ export function OrderModal({
     () => calcOrderTotal({ items, deliveryFee: numericDelivery, discount: numericDiscount }),
     [items, numericDelivery, numericDiscount]
   );
+
+  const customerMatch = useMemo(() => {
+    const key = normalizePhoneKey(phone);
+    if (!key || key.length < 7) return null;
+    const matches = existingOrders
+      .filter((o) => o.id !== editingOrder?.id && normalizePhoneKey(o.phone) === key)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    if (matches.length === 0) return null;
+    let cancelled = 0;
+    let delivered = 0;
+    for (const o of matches) {
+      if (o.status === 'cancelled') cancelled++;
+      if (o.status === 'delivered') delivered++;
+    }
+    return {
+      total: matches.length,
+      cancelled,
+      delivered,
+      latest: matches[0],
+    };
+  }, [phone, existingOrders, editingOrder?.id]);
 
   const updateItem = (id: string, field: keyof OrderItem, value: string) => {
     setItems((prev) =>
@@ -282,6 +305,52 @@ export function OrderModal({
                 />
               </label>
             </div>
+
+            {customerMatch && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border text-xs ${
+                  customerMatch.cancelled > 0
+                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/60 text-amber-900 dark:text-amber-200'
+                    : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {customerMatch.cancelled > 0 ? (
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  ) : (
+                    <UserCheck className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  )}
+                  <span className="font-medium">
+                    {customerMatch.cancelled > 0
+                      ? `${customerMatch.cancelled} previous cancelled order${customerMatch.cancelled > 1 ? 's' : ''} (${customerMatch.total} total) — verify before shipping COD.`
+                      : `Returning buyer · ${customerMatch.total} previous order${customerMatch.total > 1 ? 's' : ''}${
+                          customerMatch.delivered > 0 ? ` (${customerMatch.delivered} delivered)` : ''
+                        }`}
+                  </span>
+                </div>
+                {isNew &&
+                  (customerMatch.latest.customerName ||
+                    customerMatch.latest.city ||
+                    customerMatch.latest.address) &&
+                  (customerName.trim() !== customerMatch.latest.customerName ||
+                    city.trim() !== customerMatch.latest.city ||
+                    address.trim() !== customerMatch.latest.address) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (customerMatch.latest.customerName) {
+                          setCustomerName(customerMatch.latest.customerName);
+                        }
+                        if (customerMatch.latest.city) setCity(customerMatch.latest.city);
+                        if (customerMatch.latest.address) setAddress(customerMatch.latest.address);
+                      }}
+                      className="font-semibold underline underline-offset-2 whitespace-nowrap cursor-pointer"
+                    >
+                      Fill last details
+                    </button>
+                  )}
+              </div>
+            )}
           </div>
 
           {/* Line Items */}
