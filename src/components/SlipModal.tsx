@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Copy, Download, ImageDown, MessageCircle, Printer, Share2, X } from 'lucide-react';
+import { ArrowLeft, ImageDown, MessageCircle, Printer, X } from 'lucide-react';
 import {
   calcOrderSubtotal,
   calcOrderTotal,
@@ -18,15 +18,6 @@ interface SlipModalProps {
   orders: Order[];
   settings: ShopSettings;
   onClose: () => void;
-}
-
-function escapeHtml(value: string | number | undefined | null): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function buildQrDataUrl(order: Order, countryCode: string): string {
@@ -450,161 +441,6 @@ function buildSlipsImageBlob(
   });
 }
 
-function buildPrintableHtml(
-  orders: Order[],
-  settings: ShopSettings,
-  thermal: boolean
-): string {
-  const logoUrl = getSafeHttpsUrl(settings.shopLogoUrl);
-  const cards = orders
-    .map((order) => {
-      const subtotal = calcOrderSubtotal(order);
-      const total = calcOrderTotal(order);
-      const qrDataUrl = buildQrDataUrl(order, settings.countryCode);
-      const payLabel =
-        order.paymentStatus === 'Paid'
-          ? 'PAID'
-          : getPaymentLabel(order.paymentMethod, settings.currency);
-
-      const rows = order.items
-        .map(
-          (it) => `
-            <tr>
-              <td class="item-name">${escapeHtml(it.name)}</td>
-              <td class="center mono">${escapeHtml(it.qty)}</td>
-              <td class="right mono">${escapeHtml(formatCurrencyAmount(it.qty * it.price, settings))}</td>
-            </tr>`
-        )
-        .join('');
-
-      return `
-        <section class="slip ${thermal ? 'thermal' : 'standard'}">
-          <div class="header">
-            <div class="brand">
-              ${logoUrl ? `<img class="logo" src="${escapeHtml(logoUrl)}" alt="${escapeHtml(settings.shopName)}" />` : ''}
-              <div>
-                <h1 class="shop">${escapeHtml(settings.shopName)}</h1>
-                ${!thermal && settings.shopTagline ? `<p class="muted">${escapeHtml(settings.shopTagline)}</p>` : ''}
-                ${settings.shopPhone ? `<p class="mono muted">${escapeHtml(settings.shopPhone)}</p>` : ''}
-              </div>
-            </div>
-            <div class="right mono">
-              <div class="order-no">#${escapeHtml(order.orderNumber)}</div>
-              <div class="muted">${escapeHtml(order.date)}</div>
-              ${settings.deliveryEstimate && !thermal ? `<div class="muted est">Est: ${escapeHtml(settings.deliveryEstimate)}</div>` : ''}
-            </div>
-          </div>
-
-          <div class="block">
-            <div class="label">DELIVER TO:</div>
-            <div class="customer">${escapeHtml(order.customerName)}</div>
-            <div class="mono bold">${escapeHtml(order.phone)}</div>
-            <div class="addr">${escapeHtml(order.address)}${order.city ? `, ${escapeHtml(order.city)}` : ''}</div>
-          </div>
-
-          <table>
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th class="center">Qty</th>
-                <th class="right">Amount</th>
-              </tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
-
-          <div class="totals mono">
-            <div class="row muted"><span>Subtotal</span><span>${escapeHtml(formatCurrencyAmount(subtotal, settings))}</span></div>
-            <div class="row muted"><span>Delivery</span><span>${order.deliveryFee > 0 ? escapeHtml(formatCurrencyAmount(order.deliveryFee, settings)) : 'FREE'}</span></div>
-            ${
-              order.discount > 0
-                ? `<div class="row muted"><span>Discount${order.promoCode ? ` (${escapeHtml(order.promoCode)})` : ''}</span><span>-${escapeHtml(formatCurrencyAmount(order.discount, settings))}</span></div>`
-                : ''
-            }
-            <div class="row grand"><span>${escapeHtml(payLabel)}</span><span>${escapeHtml(formatCurrencyAmount(total, settings))}</span></div>
-          </div>
-
-          ${
-            order.courier || order.trackingNumber || order.notes
-              ? `<div class="meta">
-                  ${order.courier || order.trackingNumber ? `<div><strong>Courier:</strong> ${escapeHtml(order.courier || '-')}${order.trackingNumber ? ` (${escapeHtml(order.trackingNumber)})` : ''}</div>` : ''}
-                  ${order.notes ? `<div class="muted"><strong>Note:</strong> ${escapeHtml(order.notes)}</div>` : ''}
-                </div>`
-              : ''
-          }
-
-          <div class="footer">
-            <div class="muted qr-text">Scan QR to contact customer on WhatsApp directly.</div>
-            ${qrDataUrl ? `<img class="qr" src="${qrDataUrl}" alt="QR" />` : ''}
-          </div>
-        </section>`;
-    })
-    .join('\n');
-
-  const pageCss = thermal
-    ? '@page { size: 4in 6in; margin: 0.15in; }'
-    : '@page { size: A4; margin: 0.5in; }';
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Shipping ${orders.length > 1 ? `Labels (${orders.length})` : `Slip #${escapeHtml(orders[0]?.orderNumber || '')}`}</title>
-  <style>
-    ${pageCss}
-    * { box-sizing: border-box; }
-    body { margin: 0; padding: 16px; background: #f1f5f9; color: #0f172a; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    .toolbar { max-width: 520px; margin: 0 auto 14px; display: flex; justify-content: flex-end; gap: 8px; }
-    .btn { background: #047857; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer; }
-    .slip { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; margin: 0 auto 16px; }
-    .slip.thermal { max-width: 384px; padding: 16px; }
-    .slip.standard { max-width: 520px; padding: 24px; }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 1px dashed #94a3b8; padding-bottom: 10px; }
-    .brand { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
-    .logo { width: 34px; height: 34px; border-radius: 6px; object-fit: cover; border: 1px solid #e2e8f0; }
-    .shop { margin: 0; font-size: 15px; line-height: 1.25; }
-    .muted { color: #64748b; font-size: 11px; margin: 2px 0 0; }
-    .est { font-family: system-ui, sans-serif; font-size: 10px; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .bold { font-weight: 700; }
-    .right { text-align: right; }
-    .center { text-align: center; }
-    .order-no { font-weight: 700; font-size: 13px; }
-    .block { margin: 12px 0; font-size: 12px; line-height: 1.4; }
-    .label { font-size: 10px; font-weight: 700; color: #64748b; letter-spacing: 0.04em; }
-    .customer { font-size: 15px; font-weight: 700; margin-top: 2px; }
-    .addr { color: #334155; }
-    table { width: 100%; border-collapse: collapse; border-top: 1px dashed #94a3b8; border-bottom: 1px dashed #94a3b8; font-size: 12px; }
-    th { text-align: left; color: #64748b; font-size: 11px; padding: 6px 2px; }
-    td { border-top: 1px solid #e2e8f0; padding: 6px 2px; vertical-align: top; }
-    .item-name { padding-right: 8px; font-weight: 500; }
-    .totals { margin-top: 10px; font-size: 12px; }
-    .row { display: flex; justify-content: space-between; margin-top: 4px; }
-    .grand { font-size: 14px; font-weight: 700; border-top: 1px solid #0f172a; padding-top: 6px; margin-top: 6px; color: #0f172a; }
-    .meta { margin-top: 10px; border-top: 1px dashed #cbd5e1; padding-top: 8px; font-size: 11px; line-height: 1.4; }
-    .footer { display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed #94a3b8; margin-top: 12px; padding-top: 10px; gap: 10px; }
-    .qr-text { max-width: 190px; }
-    .qr { width: 60px; height: 60px; border: 1px solid #e2e8f0; border-radius: 4px; }
-    @media print {
-      body { background: #fff; padding: 0; }
-      .toolbar { display: none; }
-      .slip { border-color: #000; border-radius: 0; page-break-after: always; break-after: page; margin: 0 auto; }
-      .slip:last-child { page-break-after: auto; break-after: auto; }
-      .slip.thermal { width: 100%; max-width: 3.7in; }
-    }
-  </style>
-</head>
-<body>
-  <div class="toolbar">
-    <button class="btn" onclick="window.print()">Print / Save as PDF</button>
-  </div>
-  ${cards}
-  <script>window.addEventListener('load', function () { setTimeout(function () { try { window.print(); } catch (e) {} }, 150); });</script>
-</body>
-</html>`;
-}
-
 function SingleSlipCard({
   order,
   settings,
@@ -758,7 +594,6 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
   const [printHint, setPrintHint] = useState('');
   const [savingImage, setSavingImage] = useState(false);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
-  const [previewFile, setPreviewFile] = useState<File | null>(null);
   const printTimerRef = useRef<number | null>(null);
 
   const fileBaseName = useMemo(() => {
@@ -777,13 +612,8 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
     [shareText]
   );
 
-  const supportsNativeShare = useMemo(() => {
-    return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-  }, []);
-
   useEffect(() => {
     setImagePreviewUrl(null);
-    setPreviewFile(null);
     setPrintHint('');
   }, [format, orders, settings]);
 
@@ -848,15 +678,6 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
     }
   };
 
-  const handleCopyText = async () => {
-    try {
-      await navigator.clipboard.writeText(shareText);
-      setPrintHint('Order slip details copied. You can paste them directly into WhatsApp.');
-    } catch {
-      setPrintHint('Could not copy automatically. Tap the WhatsApp button to share directly.');
-    }
-  };
-
   const handleSaveImage = async () => {
     setSavingImage(true);
     setPrintHint('');
@@ -868,69 +689,16 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
         'image/png'
       );
       const filename = `${fileBaseName}.png`;
-      const file = new File([blob], filename, {
-        type: 'image/png',
-        lastModified: Date.now(),
-      });
-      setPreviewFile(file);
       setImagePreviewUrl(dataUrl);
       triggerDownload(blob, filename);
       setPrintHint(
-        `Saved "${filename}". If you want to send this image in WhatsApp, long-press to save to Gallery and attach it, or tap "WhatsApp" to send the full text slip.`
+        `Saved "${filename}". Long-press the image above if it didn't appear in Gallery.`
       );
     } catch {
-      setPrintHint('Could not create label image. Please try Print or Download HTML.');
+      setPrintHint('Could not create image. Please try Print or WhatsApp.');
     } finally {
       setSavingImage(false);
     }
-  };
-
-  // Share guaranteed non-empty text only (avoids Android WhatsApp "Can't send empty message" bug when files + text are mixed)
-  const handleShareText = async () => {
-    setPrintHint('');
-    if (!supportsNativeShare) {
-      await handleCopyText();
-      return;
-    }
-    try {
-      await navigator.share({ text: shareText });
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      await handleCopyText();
-    }
-  };
-
-  // Optional image-only share from inside PNG preview (never mixes text + files)
-  const handleSharePreviewImage = async () => {
-    setPrintHint('');
-    if (!previewFile || !supportsNativeShare) {
-      setPrintHint('Long-press the image above to save it to your Gallery, then attach it in WhatsApp.');
-      return;
-    }
-    const canSendFile =
-      typeof navigator.canShare === 'function' &&
-      previewFile.size > 0 &&
-      navigator.canShare({ files: [previewFile] });
-    if (!canSendFile) {
-      setPrintHint('Your device does not support direct image sharing here. Long-press the image above to save it to Gallery.');
-      return;
-    }
-    try {
-      await navigator.share({ files: [previewFile] });
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      setPrintHint('Long-press the image above to save it to Gallery, then send it in WhatsApp.');
-    }
-  };
-
-  const handleDownloadHtml = () => {
-    const html = buildPrintableHtml(orders, settings, format === 'thermal');
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const filename = `${fileBaseName}.html`;
-    triggerDownload(blob, filename);
-    setPrintHint(
-      `Downloaded "${filename}" to your Files / Downloads folder. Open it in Chrome or Safari to print or save as PDF.`
-    );
   };
 
   const printablePortal = createPortal(
@@ -1023,20 +791,8 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
                   alt={fileBaseName}
                   className="w-full max-w-[380px] mx-auto rounded-lg border border-slate-300 bg-white shadow-sm"
                 />
-                <div className="flex items-center justify-center gap-2">
-                  {supportsNativeShare && previewFile && (
-                    <button
-                      type="button"
-                      onClick={() => void handleSharePreviewImage()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111820] text-slate-700 dark:text-slate-200 cursor-pointer"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                      <span>Share Image Only</span>
-                    </button>
-                  )}
-                </div>
                 <p className="text-center text-xs text-slate-500 dark:text-slate-400">
-                  Long-press (mobile) or right-click (computer) the image to save it to your Gallery.
+                  Long-press the image to save it to Gallery, then attach it in WhatsApp.
                 </p>
               </div>
             ) : (
@@ -1053,76 +809,45 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
             )}
           </div>
 
-          <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-white dark:bg-[#111820]">
+          <div className="px-3 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-white dark:bg-[#111820]">
             {printHint && (
               <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-lg px-3 py-2">
                 {printHint}
               </p>
             )}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleDownloadHtml}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>HTML file</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyText()}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5 shrink-0" />
-                  <span>Copy text</span>
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <a
-                  href={whatsappShareUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-800 dark:text-emerald-200 cursor-pointer"
-                >
-                  <MessageCircle className="w-4 h-4 shrink-0" />
-                  <span>WhatsApp</span>
-                </a>
-                {supportsNativeShare && (
-                  <button
-                    type="button"
-                    onClick={() => void handleShareText()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111820] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-                  >
-                    <Share2 className="w-4 h-4 shrink-0" />
-                    <span>Share</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={savingImage}
-                  onClick={() => void handleSaveImage()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111820] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
-                >
-                  <ImageDown className="w-4 h-4 shrink-0" />
-                  <span>{savingImage ? 'Creating...' : 'Save Image'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
-                >
-                  <Printer className="w-4 h-4 shrink-0" />
-                  <span>
-                    {orders.length > 1
-                      ? `Print ${orders.length}`
-                      : format === 'thermal'
-                      ? 'Print 4×6'
-                      : t(uiLang, 'Print', 'Print / PDF')}
-                  </span>
-                </button>
-              </div>
+            <div className="grid grid-cols-3 gap-2">
+              <a
+                href={whatsappShareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2.5 text-xs sm:text-sm font-medium rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-800 dark:text-emerald-200 cursor-pointer whitespace-nowrap"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                <span>WhatsApp</span>
+              </a>
+              <button
+                type="button"
+                disabled={savingImage}
+                onClick={() => void handleSaveImage()}
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111820] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                <ImageDown className="w-4 h-4 shrink-0" />
+                <span>{savingImage ? 'Saving...' : 'Save Image'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2.5 text-xs sm:text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer whitespace-nowrap"
+              >
+                <Printer className="w-4 h-4 shrink-0" />
+                <span>
+                  {orders.length > 1
+                    ? `Print ${orders.length}`
+                    : format === 'thermal'
+                    ? 'Print 4×6'
+                    : t(uiLang, 'Print', 'Print / PDF')}
+                </span>
+              </button>
             </div>
           </div>
         </div>
