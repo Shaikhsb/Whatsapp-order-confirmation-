@@ -177,7 +177,7 @@ export async function saveUserShopConfig(uid: string, settings: ShopSettings): P
       ),
       promoCodes: sanitizePromoCodes(settings.promoCodes),
       advancePaymentInstructions: clampStr(settings.advancePaymentInstructions, 500),
-      countryCode: (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92',
+      countryCode: (settings.countryCode || '1').replace(/\D/g, '').slice(0, 5) || '1',
       currency: settings.currency,
       defaultDeliveryFee: Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0)),
       orderPrefix: clampStr(settings.orderPrefix, 16),
@@ -854,7 +854,7 @@ export async function ensureStoreHook(
     const advancePaymentInstructions = clampStr(settings.advancePaymentInstructions, 500);
     const defaultDeliveryFee = Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0));
     const shopPhone = clampStr(settings.shopPhone, 32);
-    const countryCode = (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92';
+    const countryCode = (settings.countryCode || '1').replace(/\D/g, '').slice(0, 5) || '1';
     const products = sanitizeCatalogProducts(settings.products);
     let enabled = true;
 
@@ -929,7 +929,7 @@ export async function regenerateStoreHook(
   const advancePaymentInstructions = clampStr(settings.advancePaymentInstructions, 500);
   const defaultDeliveryFee = Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0));
   const shopPhone = clampStr(settings.shopPhone, 32);
-  const countryCode = (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92';
+  const countryCode = (settings.countryCode || '1').replace(/\D/g, '').slice(0, 5) || '1';
   const products = sanitizeCatalogProducts(settings.products);
   const path = `storeHooks/${newKey}`;
   try {
@@ -1016,10 +1016,10 @@ export async function fetchPublicStoreHook(hookKey: string): Promise<StoreHookDo
       promoCodes: sanitizePromoCodes(d.promoCodes as PromoCode[] | undefined),
       advancePaymentInstructions:
         typeof d.advancePaymentInstructions === 'string' ? d.advancePaymentInstructions : '',
-      currency: (d.currency as CurrencyCode) || 'PKR',
+      currency: (d.currency as CurrencyCode) || 'USD',
       defaultDeliveryFee: Number(d.defaultDeliveryFee) || 0,
       shopPhone: typeof d.shopPhone === 'string' ? d.shopPhone : '',
-      countryCode: typeof d.countryCode === 'string' ? d.countryCode : '92',
+      countryCode: typeof d.countryCode === 'string' ? d.countryCode : '1',
       products: sanitizeCatalogProducts(d.products as CatalogProduct[] | undefined),
       enabled: Boolean(d.enabled),
     };

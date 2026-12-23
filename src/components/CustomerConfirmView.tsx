@@ -121,12 +121,14 @@ export function CustomerConfirmView({ token, mode = 'confirm' }: CustomerConfirm
   };
 
   const effectiveStatus: OrderStatus =
-    data?.fulfillmentStatus ||
-    (data?.status === 'confirmed'
-      ? 'confirmed'
-      : data?.status === 'cancelled'
+    data?.status === 'cancelled'
       ? 'cancelled'
-      : 'pending');
+      : data?.status === 'confirmed' &&
+        (!data?.fulfillmentStatus ||
+          data.fulfillmentStatus === 'pending' ||
+          data.fulfillmentStatus === 'sent')
+      ? 'confirmed'
+      : data?.fulfillmentStatus || 'pending';
   const activeStep = getStepIndex(effectiveStatus);
   const logoUrl = getSafeHttpsUrl(data?.shopLogoUrl);
   const courierUrl =

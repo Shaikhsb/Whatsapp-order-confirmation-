@@ -92,6 +92,7 @@ interface NormalizedItem {
   name: string;
   qty: number;
   price: number;
+  sourceId?: string;
 }
 
 interface NormalizedOrder {
@@ -121,11 +122,13 @@ function normalizeItems(rawItems: unknown, fallbackTotal: number): NormalizedIte
       if (price === 0 && entry.total !== undefined) {
         price = num(entry.total, 0, 100000000, 0) / qty;
       }
+      const sourceId = str(entry.id ?? entry.product_id, 64);
       out.push({
         id: `it_${i + 1}`,
         name,
         qty,
         price: Math.round(price * 100) / 100,
+        ...(sourceId ? { sourceId } : {}),
       });
     }
   }
@@ -258,7 +261,7 @@ function cleanTextForWhatsApp(raw: string, max: number): string {
 
 function formatWhatsAppRecipient(rawPhone: string, countryCode: string): string {
   const digits = rawPhone.replace(/\D/g, '');
-  const cc = countryCode.replace(/\D/g, '') || '92';
+  const cc = countryCode.replace(/\D/g, '') || '1';
   if (!digits) return '';
   let formatted = digits;
   if (digits.startsWith('00')) {
@@ -306,7 +309,7 @@ async function sendAutoConfirmationWhatsApp(params: {
   const safeFirstName =
     cleanTextForWhatsApp(params.order.customerName.split(/\s+/)[0] || '', 40) || 'Customer';
   const safeOrderNo = cleanTextForWhatsApp(params.order.orderNumber, 32) || 'New';
-  const sym = CURRENCY_SYMBOLS[params.currency] || params.currency || 'Rs.';
+  const sym = CURRENCY_SYMBOLS[params.currency] || params.currency || '$';
 
   const subtotal = params.order.items.reduce((sum, it) => sum + it.qty * it.price, 0);
   const grandTotal = Math.max(0, subtotal + params.order.deliveryFee - params.order.discount);
@@ -461,6 +464,20 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       enabled?: { booleanValue?: boolean };
       defaultDeliveryFee?: { integerValue?: string; doubleValue?: number };
       freeDeliveryThreshold?: { integerValue?: string; doubleValue?: number };
+      products?: {
+        arrayValue?: {
+          values?: Array<{
+            mapValue?: {
+              fields?: {
+                id?: { stringValue?: string };
+                name?: { stringValue?: string };
+                price?: { integerValue?: string; doubleValue?: number };
+                available?: { booleanValue?: boolean };
+              };
+            };
+          }>;
+        };
+      };
       promoCodes?: {
         arrayValue?: {
           values?: Array<{
@@ -479,13 +496,22 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   };
   const ownerId = hookDoc.fields?.ownerId?.stringValue || '';
   const shopName = hookDoc.fields?.shopName?.stringValue || 'Online Store';
-  const currency = hookDoc.fields?.currency?.stringValue || 'PKR';
-  const countryCode = hookDoc.fields?.countryCode?.stringValue || '92';
+  const currency = hookDoc.fields?.currency?.stringValue || 'USD';
+  const countryCode = hookDoc.fields?.countryCode?.stringValue || '1';
   const enabled = Boolean(hookDoc.fields?.enabled?.booleanValue);
   const feeField = hookDoc.fields?.defaultDeliveryFee;
   const defaultDeliveryFee = Number(feeField?.doubleValue ?? feeField?.integerValue ?? 0) || 0;
   const threshField = hookDoc.fields?.freeDeliveryThreshold;
   const freeDeliveryThreshold = Number(threshField?.doubleValue ?? threshField?.integerValue ?? 0) || 0;
+  const hookProducts = (hookDoc.fields?.products?.arrayValue?.values || []).map((v) => {
+    const f = v.mapValue?.fields;
+    return {
+      id: f?.id?.stringValue || '',
+      name: (f?.name?.stringValue || '').trim().toLowerCase(),
+      price: Math.max(0, Number(f?.price?.doubleValue ?? f?.price?.integerValue ?? 0) || 0),
+      available: Boolean(f?.available?.booleanValue),
+    };
+  });
   const hookPromos = (hookDoc.fields?.promoCodes?.arrayValue?.values || []).map((v) => {
     const f = v.mapValue?.fields;
     return {
@@ -507,8 +533,23 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
-  // Re-validate free delivery & promo discount server-side for public form orders
+  // Re-validate catalog prices, free delivery & promo discount server-side for public form orders
   if (normalized.source === 'form') {
+    if (normalized.phone.replace(/\D/g, '').length < 7) {
+      sendJson(res, 400, { error: 'Please enter a valid WhatsApp / phone number.' });
+      return;
+    }
+    if (hookProducts.length > 0) {
+      normalized.items = normalized.items.map((item) => {
+        const lowerName = item.name.trim().toLowerCase();
+        const match = hookProducts.find(
+          (p) =>
+            (item.sourceId && p.id && p.id === item.sourceId) ||
+            (p.name && p.name === lowerName)
+        );
+        return match ? { ...item, price: match.price } : item;
+      });
+    }
     const subtotal = normalized.items.reduce((sum, it) => sum + it.qty * it.price, 0);
     normalized.deliveryFee =
       freeDeliveryThreshold > 0 && subtotal >= freeDeliveryThreshold ? 0 : defaultDeliveryFee;
@@ -526,6 +567,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
   }
 
+  const firestoreItems = normalized.items.map(({ id, name, qty, price }) => ({
+    id,
+    name,
+    qty,
+    price,
+  }));
+
   // 2. Write validated incoming order into /incomingOrders/{orderKey} via Firestore REST :commit
   const orderKey = `in_${crypto.randomBytes(12).toString('hex')}`;
   const docPath = `projects/${fbCfg.projectId}/databases/${fbCfg.firestoreDatabaseId}/documents/incomingOrders/${orderKey}`;
@@ -541,7 +589,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     phone: { stringValue: normalized.phone },
     city: { stringValue: normalized.city },
     address: { stringValue: normalized.address },
-    items: toFirestoreValue(normalized.items),
+    items: toFirestoreValue(firestoreItems),
     deliveryFee: toFirestoreValue(normalized.deliveryFee),
     discount: toFirestoreValue(normalized.discount),
     paymentMethod: { stringValue: normalized.paymentMethod },

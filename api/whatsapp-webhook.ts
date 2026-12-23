@@ -86,6 +86,22 @@ function classifyReplyText(text: string): 'confirmed' | 'cancelled' | null {
     'جی ہاں',
     'ہاں',
     'کنفرم',
+    // Arabic
+    'نعم',
+    'تأكيد',
+    'تاكيد',
+    'موافق',
+    'تم',
+    // Hindi
+    'हाँ',
+    'हां',
+    'जी',
+    'कन्फर्म',
+    // Spanish
+    'si',
+    'sí',
+    'confirmar',
+    'confirmado',
   ]);
   const cancelWords = new Set([
     'no',
@@ -99,6 +115,17 @@ function classifyReplyText(text: string): 'confirmed' | 'cancelled' | null {
     'نہیں',
     'منسوخ',
     'کینسل',
+    // Arabic
+    'لا',
+    'إلغاء',
+    'الغاء',
+    // Hindi
+    'नहीं',
+    'रद्द',
+    'कैंसल',
+    // Spanish
+    'cancelar',
+    'cancelado',
   ]);
   if (confirmWords.has(clean)) return 'confirmed';
   if (cancelWords.has(clean)) return 'cancelled';

@@ -14,8 +14,12 @@ const KNOWN_CITIES = [
   'Karachi', 'Lahore', 'Islamabad', 'Rawalpindi', 'Faisalabad', 'Multan',
   'Peshawar', 'Quetta', 'Sialkot', 'Gujranwala', 'Hyderabad', 'Bahawalpur',
   'Sargodha', 'Sukkur', 'Abbottabad', 'Mardan', 'Sahiwal', 'Okara',
-  'Mumbai', 'Delhi', 'Bangalore', 'Chennai', 'Kolkata', 'Pune', 'Jaipur',
-  'Dubai', 'Abu Dhabi', 'Sharjah', 'Riyadh', 'Jeddah', 'Dammam', 'London',
+  'Mumbai', 'Delhi', 'Bangalore', 'Bengaluru', 'Chennai', 'Kolkata', 'Pune', 'Jaipur',
+  'Dubai', 'Abu Dhabi', 'Sharjah', 'Riyadh', 'Jeddah', 'Dammam', 'Doha', 'Kuwait City',
+  'London', 'Manchester', 'Birmingham', 'Paris', 'Berlin', 'Madrid', 'Barcelona',
+  'New York', 'Los Angeles', 'Chicago', 'Houston', 'Miami', 'Austin', 'Toronto', 'Vancouver',
+  'Mexico City', 'Bogota', 'Sydney', 'Melbourne', 'Singapore', 'Kuala Lumpur',
+  'Manila', 'Jakarta', 'Istanbul', 'Cairo', 'Lagos',
 ];
 
 function genItemId(): string {
@@ -69,26 +73,26 @@ export function parseRawOrderText(raw: string): ParsedOrderDraft {
       continue;
     }
 
-    if (/^(total|price|amount|bill|cod|rs|pkr|inr)\s*[:=-]\s*/i.test(line)) {
+    if (/^(total|price|amount|bill|cod|rs|pkr|inr|usd|aed|sar|gbp|eur)\s*[:=-]\s*/i.test(line)) {
       const m = line.match(/[\d,]+(?:\.\d+)?/);
       if (m) detectedPrice = parseFloat(m[0].replace(/,/g, '')) || 0;
       continue;
     }
 
-    if (/easypaisa|jazzcash/i.test(lower)) {
+    if (/easypaisa|jazzcash|upi|gpay|phonepe|paytm|paypal|cash\s*app|venmo|stc\s*pay|tabby|tamara|klarna/i.test(lower)) {
       paymentMethod = 'EasyPaisa / JazzCash';
-    } else if (/bank\s*transfer|online\s*transfer|iban/i.test(lower)) {
+    } else if (/bank\s*transfer|online\s*transfer|iban|zelle|sepa|neft|imps/i.test(lower)) {
       paymentMethod = 'Bank Transfer';
-    } else if (/\bpaid\b|advance paid/i.test(lower)) {
+    } else if (/\bpaid\b|advance paid|apple\s*pay|google\s*pay|stripe/i.test(lower)) {
       paymentMethod = 'Paid Online';
     }
 
     extraLines.push(line);
   }
 
-  // Fallback phone extraction anywhere in the text
+  // Fallback phone extraction anywhere in the text (supports international formats)
   if (!phone) {
-    const phoneMatch = raw.match(/(?:\+?\d{1,3}[\s-]?)?0?3\d{2}[\s-]?\d{7}|\+?\d{10,13}/);
+    const phoneMatch = raw.match(/(?:\+\d{1,3}[\s-]?)?(?:\(\d{2,4}\)[\s-]?)?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}|(?:\+?\d{1,3}[\s-]?)?0?3\d{2}[\s-]?\d{7}|\+?\d{10,15}/);
     if (phoneMatch) phone = phoneMatch[0].trim();
   }
 
@@ -106,7 +110,7 @@ export function parseRawOrderText(raw: string): ParsedOrderDraft {
 
   // Fallback price extraction
   if (!detectedPrice) {
-    const priceMatch = raw.match(/(?:rs\.?|pkr|inr|aed|sar|\$|£)\s*([\d,]+)/i);
+    const priceMatch = raw.match(/(?:rs\.?|pkr|inr|usd|aed|sar|gbp|eur|\$|£|€|₹)\s*([\d,]+(?:\.\d+)?)/i);
     if (priceMatch) detectedPrice = parseFloat(priceMatch[1].replace(/,/g, '')) || 0;
   }
 

@@ -128,15 +128,18 @@ export function OrderModal({
       items: cleanItems,
       deliveryFee: numericDelivery,
       discount: numericDiscount,
+      ...(editingOrder?.promoCode ? { promoCode: editingOrder.promoCode } : {}),
       paymentMethod,
       paymentStatus,
       status,
+      ...(editingOrder?.statusHistory ? { statusHistory: editingOrder.statusHistory } : {}),
       courier: courier.trim(),
       trackingNumber: trackingNumber.trim(),
       notes: notes.trim(),
       date: date || getTodayIso(),
       createdAt: editingOrder?.createdAt || Date.now(),
       lastMessagedAt: editingOrder?.lastMessagedAt,
+      ...(editingOrder?.confirmToken ? { confirmToken: editingOrder.confirmToken } : {}),
     };
 
     onSave(order, isNew, openWhatsApp);

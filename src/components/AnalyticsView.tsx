@@ -100,7 +100,7 @@ export function AnalyticsView({ orders, reviews, settings }: AnalyticsViewProps)
     const lookup: Record<string, (typeof buckets)[number]> = {};
     for (let i = days - 1; i >= 0; i--) {
       const d = new Date(Date.now() - i * 86400000);
-      const iso = d.toISOString().slice(0, 10);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const label = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
       const entry = { date: iso, label, revenue: 0, count: 0 };
       buckets.push(entry);

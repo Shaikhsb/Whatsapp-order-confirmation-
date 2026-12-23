@@ -524,7 +524,7 @@ function buildPrintableHtml(
           ${
             order.courier || order.trackingNumber || order.notes
               ? `<div class="meta">
-                  ${order.courier ? `<div><strong>Courier:</strong> ${escapeHtml(order.courier)}${order.trackingNumber ? ` (${escapeHtml(order.trackingNumber)})` : ''}</div>` : ''}
+                  ${order.courier || order.trackingNumber ? `<div><strong>Courier:</strong> ${escapeHtml(order.courier || '-')}${order.trackingNumber ? ` (${escapeHtml(order.trackingNumber)})` : ''}</div>` : ''}
                   ${order.notes ? `<div class="muted"><strong>Note:</strong> ${escapeHtml(order.notes)}</div>` : ''}
                 </div>`
               : ''
@@ -720,9 +720,9 @@ function SingleSlipCard({
 
       {(order.courier || order.trackingNumber || order.notes) && (
         <div className="text-[11px] border-t border-dashed border-slate-300 pt-2 space-y-0.5">
-          {order.courier && (
+          {(order.courier || order.trackingNumber) && (
             <p>
-              <span className="font-semibold">Courier:</span> {order.courier}{' '}
+              <span className="font-semibold">Courier:</span> {order.courier || '-'}{' '}
               {order.trackingNumber ? `(${order.trackingNumber})` : ''}
             </p>
           )}

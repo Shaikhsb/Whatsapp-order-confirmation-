@@ -387,6 +387,7 @@ service cloud.firestore {
         && incoming().status == 'pending'
         && !('respondedAt' in incoming())
         && !('rating' in incoming())
+        && !('reviewText' in incoming())
         && !('reviewedAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -406,7 +407,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedAt', 'updatedAt'])
           )
           || (
-            existing().fulfillmentStatus == 'delivered'
+            'fulfillmentStatus' in existing()
+            && existing().fulfillmentStatus == 'delivered'
             && !('rating' in existing())
             && incoming().rating is number && incoming().rating >= 1 && incoming().rating <= 5
             && incoming().reviewedAt == request.time

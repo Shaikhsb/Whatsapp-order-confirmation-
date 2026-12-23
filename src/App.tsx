@@ -465,7 +465,8 @@ export default function App() {
           order.confirmToken,
           order.status,
           order.courier,
-          order.trackingNumber
+          order.trackingNumber,
+          order.statusHistory
         ),
       ]);
       notify(t(uiLang, `Order #${order.orderNumber} updated.`, `Order #${order.orderNumber} update ho gaya.`));

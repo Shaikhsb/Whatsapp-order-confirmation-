@@ -354,7 +354,7 @@ Shukriya — *{{shop_name}}*`,
   },
 };
 
-export function cleanWhatsAppPhone(raw: string, defaultCountryCode = '92'): string {
+export function cleanWhatsAppPhone(raw: string, defaultCountryCode = '1'): string {
   const digits = raw.replace(/\D/g, '');
   if (!digits) return '';
   if (digits.startsWith('00')) return digits.slice(2);
@@ -365,7 +365,7 @@ export function cleanWhatsAppPhone(raw: string, defaultCountryCode = '92'): stri
   return digits;
 }
 
-export function buildWhatsAppUrl(phone: string, message: string, defaultCountryCode = '92'): string {
+export function buildWhatsAppUrl(phone: string, message: string, defaultCountryCode = '1'): string {
   const cleaned = cleanWhatsAppPhone(phone, defaultCountryCode);
   const encoded = encodeURIComponent(message);
   return cleaned ? `https://wa.me/${cleaned}?text=${encoded}` : `https://wa.me/?text=${encoded}`;

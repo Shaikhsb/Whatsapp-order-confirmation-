@@ -70,7 +70,11 @@ export function SettingsView({
     e.preventDefault();
     setSaving(true);
     try {
-      await onSaveSettings(form);
+      await onSaveSettings({
+        ...form,
+        products: settings.products,
+        webhookKey: settings.webhookKey,
+      });
     } finally {
       setSaving(false);
     }
