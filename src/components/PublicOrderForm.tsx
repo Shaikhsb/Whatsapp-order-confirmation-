@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Image as ImageIcon,
   Loader2,
+  MessageCircle,
   Minus,
   PackageCheck,
   Plus,
+  Search,
   Tag,
   Trash2,
   XCircle,
@@ -19,6 +23,7 @@ import {
   type StoreHookDoc,
 } from '../types';
 import { fetchPublicStoreHook, submitPublicOrderForm } from '../lib/firestoreStore';
+import { cleanWhatsAppPhone } from '../lib/templates';
 import { getRegionProfile, getSafeHttpsUrl } from '../lib/regions';
 
 interface PublicOrderFormProps {
@@ -39,6 +44,7 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
 
   const [selectedCatalog, setSelectedCatalog] = useState<Record<string, number>>({});
   const [activeCategory, setActiveCategory] = useState<string>('All');
+  const [productQuery, setProductQuery] = useState('');
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
   const [promoError, setPromoError] = useState('');
@@ -50,6 +56,13 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
   const [submitting, setSubmitting] = useState(false);
   const [submittedOrderNo, setSubmittedOrderNo] = useState<string | null>(null);
   const [autoConfirmSent, setAutoConfirmSent] = useState(false);
+  const [copiedOrderNo, setCopiedOrderNo] = useState(false);
+  const [submittedSummary, setSubmittedSummary] = useState<{
+    items: OrderItem[];
+    total: number;
+    paymentMethod: PaymentMethod;
+    city: string;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -100,9 +113,19 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
   }, [availableProducts]);
 
   const visibleProducts = useMemo(() => {
-    if (activeCategory === 'All' || categories.length === 0) return availableProducts;
-    return availableProducts.filter((p) => (p.category || '').trim() === activeCategory);
-  }, [availableProducts, activeCategory, categories]);
+    const q = productQuery.trim().toLowerCase();
+    return availableProducts.filter((p) => {
+      if (activeCategory !== 'All' && categories.length > 0 && (p.category || '').trim() !== activeCategory) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.description || '').toLowerCase().includes(q) ||
+        (p.category || '').toLowerCase().includes(q)
+      );
+    });
+  }, [availableProducts, activeCategory, categories, productQuery]);
 
   const combinedItems = useMemo<OrderItem[]>(() => {
     const out: OrderItem[] = [];
@@ -228,6 +251,12 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
           };
           if (res.ok && json.ok && json.orderNumber) {
             setAutoConfirmSent(Boolean(json.autoConfirmSent));
+            setSubmittedSummary({
+              items: [...combinedItems],
+              total,
+              paymentMethod,
+              city: city.trim(),
+            });
             setSubmittedOrderNo(json.orderNumber);
             return;
           }
@@ -253,6 +282,12 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
         notes: payload.notes,
       });
       setAutoConfirmSent(false);
+      setSubmittedSummary({
+        items: [...combinedItems],
+        total,
+        paymentMethod,
+        city: city.trim(),
+      });
       setSubmittedOrderNo(orderNumber);
     } catch {
       setError('Could not submit your order right now. Please try again.');
@@ -277,30 +312,133 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400">{error}</p>
           </div>
-        ) : submittedOrderNo ? (
-          <div className="p-8 text-center space-y-4">
-            <div className="w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 mx-auto flex items-center justify-center">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
-            <div className="space-y-1">
-              <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-                Order Received!
-              </h1>
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                Thank you, {customerName}. Your order{' '}
-                <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                  #{submittedOrderNo}
-                </span>{' '}
-                has been sent directly to <span className="font-medium">{hook.shopName}</span>.
+        ) : submittedOrderNo ? (() => {
+          const sellerWa = hook.shopPhone
+            ? cleanWhatsAppPhone(hook.shopPhone, hook.countryCode || '1')
+            : '';
+          const sellerMsg = sellerWa
+            ? `https://wa.me/${sellerWa}?text=${encodeURIComponent(
+                `Hi ${hook.shopName}! I just placed order #${submittedOrderNo}${
+                  submittedSummary && submittedSummary.total > 0
+                    ? ` (${currencySym} ${submittedSummary.total.toLocaleString()})`
+                    : ''
+                }.`
+              )}`
+            : '';
+          return (
+            <div className="p-6 sm:p-8 text-center space-y-5">
+              <div className="w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 mx-auto flex items-center justify-center">
+                <CheckCircle2 className="w-8 h-8" />
+              </div>
+              <div className="space-y-1.5">
+                <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
+                  Order Received!
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-400">
+                  Thank you, {customerName}. Your order has been sent directly to{' '}
+                  <span className="font-medium text-slate-900 dark:text-slate-100">
+                    {hook.shopName}
+                  </span>
+                  .
+                </p>
+              </div>
+
+              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+                <span className="text-xs text-slate-500">Order #</span>
+                <span className="font-mono font-semibold text-sm text-slate-900 dark:text-slate-100">
+                  {submittedOrderNo}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(submittedOrderNo)
+                      .then(() => {
+                        setCopiedOrderNo(true);
+                        setTimeout(() => setCopiedOrderNo(false), 2000);
+                      })
+                      .catch(() => {});
+                  }}
+                  aria-label="Copy order number"
+                  className="p-1 rounded text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 cursor-pointer"
+                >
+                  {copiedOrderNo ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {submittedSummary && (
+                <div className="text-left rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs">
+                  <p className="font-semibold text-slate-700 dark:text-slate-300">
+                    Order Summary
+                  </p>
+                  <div className="space-y-1 text-slate-600 dark:text-slate-400">
+                    {submittedSummary.items.map((it) => (
+                      <div key={it.id} className="flex justify-between gap-2">
+                        <span className="truncate">
+                          {it.qty}× {it.name}
+                        </span>
+                        {it.price > 0 && (
+                          <span className="font-mono tabular-nums shrink-0">
+                            {currencySym} {(it.qty * it.price).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between items-center text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <span>Total ({submittedSummary.paymentMethod})</span>
+                    <span className="font-mono tabular-nums">
+                      {submittedSummary.total > 0
+                        ? `${currencySym} ${submittedSummary.total.toLocaleString()}`
+                        : 'Confirmed by store'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {autoConfirmSent
+                  ? `A confirmation message has been sent to your WhatsApp from ${hook.shopName}.`
+                  : 'You will receive a confirmation message on WhatsApp shortly.'}
               </p>
+
+              <div className="space-y-2 pt-1">
+                {sellerMsg && (
+                  <a
+                    href={sellerMsg}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>Message {hook.shopName} on WhatsApp</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmittedOrderNo(null);
+                    setSubmittedSummary(null);
+                    setSelectedCatalog({});
+                    setAppliedPromo(null);
+                    setPromoInput('');
+                    setPromoError('');
+                    setItems([{ id: `it_${Date.now()}`, name: '', qty: 1, price: 0 }]);
+                    setNotes('');
+                    setCopiedOrderNo(false);
+                  }}
+                  className="w-full px-4 py-2.5 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Place Another Order
+                </button>
+              </div>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {autoConfirmSent
-                ? `A confirmation message has been sent to your WhatsApp from ${hook.shopName}.`
-                : 'You will receive a confirmation message on WhatsApp shortly.'}
-            </p>
-          </div>
-        ) : (
+          );
+        })() : (
           <form onSubmit={(e) => void handleSubmit(e)}>
             {/* Branded Store Header */}
             <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 flex items-start gap-3.5">
@@ -355,6 +493,19 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
                       {showCustomItems ? 'Hide custom item' : '+ Custom item'}
                     </button>
                   </div>
+
+                  {availableProducts.length >= 6 && (
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={productQuery}
+                        onChange={(e) => setProductQuery(e.target.value)}
+                        placeholder="Search products..."
+                        className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                      />
+                    </div>
+                  )}
 
                   {categories.length > 0 && (
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -719,15 +870,27 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
               {/* Free Delivery Progress */}
               {freeThreshold > 0 && subtotal > 0 && (
                 <div
-                  className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                  className={`rounded-lg px-3 py-2.5 text-xs font-medium space-y-1.5 ${
                     qualifiesFreeDelivery
                       ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-900/50'
                       : 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-900/50'
                   }`}
                 >
-                  {qualifiesFreeDelivery
-                    ? 'Free delivery unlocked!'
-                    : `Add ${currencySym} ${(freeThreshold - subtotal).toLocaleString()} more for Free Delivery.`}
+                  <p>
+                    {qualifiesFreeDelivery
+                      ? 'Free delivery unlocked!'
+                      : `Add ${currencySym} ${(freeThreshold - subtotal).toLocaleString()} more for Free Delivery.`}
+                  </p>
+                  <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        qualifiesFreeDelivery ? 'bg-emerald-600' : 'bg-amber-500'
+                      }`}
+                      style={{
+                        width: `${Math.min(100, Math.round((subtotal / freeThreshold) * 100))}%`,
+                      }}
+                    />
+                  </div>
                 </div>
               )}
 

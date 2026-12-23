@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   ExternalLink,
   Loader2,
   Package,
@@ -61,6 +63,18 @@ export function CustomerConfirmView({ token, mode = 'confirm' }: CustomerConfirm
   const [ratingDraft, setRatingDraft] = useState(0);
   const [reviewDraft, setReviewDraft] = useState('');
   const [savingReview, setSavingReview] = useState(false);
+  const [copiedField, setCopiedField] = useState<'order' | 'tracking' | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+
+  const copyValue = async (text: string, field: 'order' | 'tracking') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 2000);
+    } catch {
+      // ignore clipboard errors on restricted browsers
+    }
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -171,59 +185,92 @@ export function CustomerConfirmView({ token, mode = 'confirm' }: CustomerConfirm
                     <PackageCheck className="w-5 h-5" />
                   </div>
                 )}
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400 truncate">
                     {data.shopName}
                   </p>
-                  <h1 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                    {mode === 'track' ? `Track Order #${data.orderNumber}` : `Order #${data.orderNumber}`}
-                  </h1>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h1 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                      {mode === 'track' ? `Track Order #${data.orderNumber}` : `Order #${data.orderNumber}`}
+                    </h1>
+                    <button
+                      type="button"
+                      onClick={() => void copyValue(data.orderNumber, 'order')}
+                      aria-label="Copy order number"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 cursor-pointer"
+                    >
+                      {copiedField === 'order' ? (
+                        <>
+                          <Check className="w-2.5 h-2.5 text-emerald-600" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-2.5 h-2.5" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
 
             <div className="p-6 space-y-5">
-              {/* Live Progress Stepper with Timestamps */}
+              {/* Live Progress Stepper with Connected Track & Timestamps */}
               {effectiveStatus !== 'cancelled' && (
                 <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-1">
-                    {PROGRESS_STEPS.map((step, idx) => {
-                      const done = idx <= activeStep;
-                      const current = idx === activeStep;
-                      const Icon = step.icon;
-                      const stepTs =
-                        step.key === 'pending'
-                          ? data.statusHistory?.pending || data.statusHistory?.sent
-                          : data.statusHistory?.[step.key];
-                      const timeLabel = done ? formatStepTime(stepTs) : '';
-                      return (
-                        <div key={step.key} className="flex flex-col items-center gap-1 flex-1 min-w-0">
-                          <div
-                            className={`w-7 h-7 rounded-full flex items-center justify-center border transition-colors ${
-                              done
-                                ? 'bg-emerald-700 border-emerald-700 text-white dark:bg-emerald-600 dark:border-emerald-600'
-                                : 'bg-slate-50 border-slate-200 text-slate-400 dark:bg-slate-900 dark:border-slate-700'
-                            } ${current ? 'ring-2 ring-emerald-200 dark:ring-emerald-900' : ''}`}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                          </div>
-                          <span
-                            className={`text-[10px] font-medium truncate max-w-full ${
-                              done
-                                ? 'text-emerald-800 dark:text-emerald-300'
-                                : 'text-slate-400 dark:text-slate-500'
-                            }`}
-                          >
-                            {step.label}
-                          </span>
-                          {timeLabel && (
-                            <span className="text-[9px] font-mono text-slate-400 dark:text-slate-500">
-                              {timeLabel}
+                  <div className="relative">
+                    <div
+                      aria-hidden="true"
+                      className="absolute top-3.5 left-[10%] right-[10%] h-0.5 bg-slate-200 dark:bg-slate-800"
+                    >
+                      <div
+                        className="h-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-500"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, (Math.max(0, activeStep) / (PROGRESS_STEPS.length - 1)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="relative flex items-start justify-between gap-1">
+                      {PROGRESS_STEPS.map((step, idx) => {
+                        const done = idx <= activeStep;
+                        const current = idx === activeStep;
+                        const Icon = step.icon;
+                        const stepTs =
+                          step.key === 'pending'
+                            ? data.statusHistory?.pending || data.statusHistory?.sent
+                            : data.statusHistory?.[step.key];
+                        const timeLabel = done ? formatStepTime(stepTs) : '';
+                        return (
+                          <div key={step.key} className="flex flex-col items-center gap-1 flex-1 min-w-0">
+                            <div
+                              className={`w-7 h-7 rounded-full flex items-center justify-center border transition-colors ${
+                                done
+                                  ? 'bg-emerald-700 border-emerald-700 text-white dark:bg-emerald-600 dark:border-emerald-600'
+                                  : 'bg-white border-slate-200 text-slate-400 dark:bg-[#111820] dark:border-slate-700'
+                              } ${current ? 'ring-2 ring-emerald-200 dark:ring-emerald-900' : ''}`}
+                            >
+                              <Icon className="w-3.5 h-3.5" />
+                            </div>
+                            <span
+                              className={`text-[10px] font-medium truncate max-w-full ${
+                                done
+                                  ? 'text-emerald-800 dark:text-emerald-300'
+                                  : 'text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              {step.label}
                             </span>
-                          )}
-                        </div>
-                      );
-                    })}
+                            {timeLabel && (
+                              <span className="text-[9px] font-mono text-slate-400 dark:text-slate-500">
+                                {timeLabel}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               )}
@@ -248,6 +295,26 @@ export function CustomerConfirmView({ token, mode = 'confirm' }: CustomerConfirm
                     Thank you for shopping with {data.shopName}, {data.customerFirstName}!
                   </p>
                 </div>
+              ) : effectiveStatus === 'dispatched' ? (
+                <div className="p-4 rounded-xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-900/60 text-center space-y-1">
+                  <Truck className="w-7 h-7 text-teal-700 dark:text-teal-400 mx-auto" />
+                  <h2 className="text-sm font-semibold text-teal-900 dark:text-teal-200">
+                    On the Way!
+                  </h2>
+                  <p className="text-xs text-teal-800 dark:text-teal-300">
+                    Your order has left {data.shopName}. Keep your phone handy for the delivery rider.
+                  </p>
+                </div>
+              ) : effectiveStatus === 'packed' ? (
+                <div className="p-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/60 text-center space-y-1">
+                  <PackageCheck className="w-7 h-7 text-indigo-700 dark:text-indigo-400 mx-auto" />
+                  <h2 className="text-sm font-semibold text-indigo-900 dark:text-indigo-200">
+                    Packed &amp; Ready
+                  </h2>
+                  <p className="text-xs text-indigo-800 dark:text-indigo-300">
+                    Your parcel is neatly packed and ready for courier pickup.
+                  </p>
+                </div>
               ) : data.status === 'confirmed' && mode === 'confirm' ? (
                 <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-center space-y-1">
                   <CheckCircle2 className="w-8 h-8 text-emerald-700 dark:text-emerald-400 mx-auto" />
@@ -255,7 +322,7 @@ export function CustomerConfirmView({ token, mode = 'confirm' }: CustomerConfirm
                     Order Confirmed
                   </h2>
                   <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed">
-                    Thank you, {data.customerFirstName}. Your order is confirmed and {data.shopName} has been notified.
+                    Thank you, {data.customerFirstName}. Your order is confirmed and {data.shopName} is preparing it now.
                   </p>
                 </div>
               ) : mode === 'confirm' && data.status === 'pending' ? (
@@ -270,8 +337,8 @@ export function CustomerConfirmView({ token, mode = 'confirm' }: CustomerConfirm
 
               {/* Courier Tracking Card */}
               {(data.courier || data.trackingNumber) && (
-                <div className="rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900/60 p-4 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
+                <div className="rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900/60 p-4 flex items-center justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
                     <p className="text-xs font-medium text-sky-800 dark:text-sky-300">
                       Courier Shipment
                     </p>
@@ -280,17 +347,36 @@ export function CustomerConfirmView({ token, mode = 'confirm' }: CustomerConfirm
                       {data.trackingNumber || 'Pending'}
                     </p>
                   </div>
-                  {courierUrl && (
-                    <a
-                      href={courierUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 text-white shrink-0"
-                    >
-                      <span>Track Parcel</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {data.trackingNumber && (
+                      <button
+                        type="button"
+                        onClick={() => void copyValue(data.trackingNumber || '', 'tracking')}
+                        aria-label="Copy tracking number"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-sky-200 dark:border-sky-800 bg-white dark:bg-[#111820] text-sky-800 dark:text-sky-300 cursor-pointer"
+                      >
+                        {copiedField === 'tracking' ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span className="hidden sm:inline">
+                          {copiedField === 'tracking' ? 'Copied' : 'Copy'}
+                        </span>
+                      </button>
+                    )}
+                    {courierUrl && (
+                      <a
+                        href={courierUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-700 hover:bg-sky-800 text-white shrink-0"
+                      >
+                        <span>Track</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -356,19 +442,44 @@ export function CustomerConfirmView({ token, mode = 'confirm' }: CustomerConfirm
                     <span>Confirm Order</span>
                   </button>
 
-                  <button
-                    type="button"
-                    disabled={submitting !== null}
-                    onClick={() => void handleRespond('cancelled')}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-red-50 hover:text-red-700 hover:border-red-200 dark:hover:bg-red-950/30 dark:hover:text-red-300 transition-colors disabled:opacity-60"
-                  >
-                    {submitting === 'cancelled' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
+                  {!confirmCancel ? (
+                    <button
+                      type="button"
+                      disabled={submitting !== null}
+                      onClick={() => setConfirmCancel(true)}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-red-50 hover:text-red-700 hover:border-red-200 dark:hover:bg-red-950/30 dark:hover:text-red-300 transition-colors disabled:opacity-60 cursor-pointer"
+                    >
                       <XCircle className="w-4 h-4" />
-                    )}
-                    <span>Cancel Order</span>
-                  </button>
+                      <span>Cancel Order</span>
+                    </button>
+                  ) : (
+                    <div className="rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 p-3 space-y-2.5 text-center">
+                      <p className="text-xs font-medium text-red-900 dark:text-red-200">
+                        Are you sure you want to cancel this order?
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={submitting !== null}
+                          onClick={() => setConfirmCancel(false)}
+                          className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111820] text-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          Keep Order
+                        </button>
+                        <button
+                          type="button"
+                          disabled={submitting !== null}
+                          onClick={() => void handleRespond('cancelled')}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white disabled:opacity-60 cursor-pointer"
+                        >
+                          {submitting === 'cancelled' && (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          )}
+                          <span>Yes, Cancel</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -423,6 +534,13 @@ export function CustomerConfirmView({ token, mode = 'confirm' }: CustomerConfirm
                             </button>
                           ))}
                         </div>
+                        {ratingDraft > 0 && (
+                          <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                            {
+                              ['', 'Poor', 'Fair', 'Good', 'Very Good', 'Loved it!'][ratingDraft]
+                            }
+                          </p>
+                        )}
                       </div>
                       {ratingDraft > 0 && (
                         <>
