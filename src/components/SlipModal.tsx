@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Download, ImageDown, Printer, Share2, X } from 'lucide-react';
+import { ArrowLeft, Copy, Download, ImageDown, MessageCircle, Printer, Share2, X } from 'lucide-react';
 import {
   calcOrderSubtotal,
   calcOrderTotal,
@@ -373,7 +373,7 @@ function renderSingleSlipCanvas(
 }
 
 function buildSlipShareText(orders: Order[], settings: ShopSettings): string {
-  return orders
+  const text = orders
     .map((order) => {
       const total = calcOrderTotal(order);
       const payLabel =
@@ -384,16 +384,16 @@ function buildSlipShareText(orders: Order[], settings: ShopSettings): string {
         .map((it) => `• ${it.qty}× ${it.name} — ${formatCurrencyAmount(it.qty * it.price, settings)}`)
         .join('\n');
       const lines = [
-        `*${settings.shopName}* — Order Slip #${order.orderNumber}`,
+        `*${settings.shopName || 'Order'}* — Order Slip #${order.orderNumber}`,
         `Date: ${order.date}`,
         `Customer: ${order.customerName}`,
         `Phone: ${order.phone}`,
         `Address: ${order.address}${order.city ? `, ${order.city}` : ''}`,
-        '',
-        itemsLine,
-        '',
-        `*${payLabel}: ${formatCurrencyAmount(total, settings)}*`,
       ];
+      if (itemsLine) {
+        lines.push('', itemsLine);
+      }
+      lines.push('', `*${payLabel}: ${formatCurrencyAmount(total, settings)}*`);
       if (order.courier || order.trackingNumber) {
         lines.push(`Courier: ${order.courier || '-'}${order.trackingNumber ? ` (${order.trackingNumber})` : ''}`);
       }
@@ -402,7 +402,10 @@ function buildSlipShareText(orders: Order[], settings: ShopSettings): string {
       }
       return lines.join('\n');
     })
-    .join('\n\n──────────\n\n');
+    .join('\n\n──────────\n\n')
+    .trim();
+
+  return text || `Order Slip (${settings.shopName || 'Store'})`;
 }
 
 function buildSlipsImageBlob(
@@ -755,8 +758,8 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
   const [printHint, setPrintHint] = useState('');
   const [savingImage, setSavingImage] = useState(false);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<File | null>(null);
   const printTimerRef = useRef<number | null>(null);
-  const shareAssetRef = useRef<{ file: File; dataUrl: string } | null>(null);
 
   const fileBaseName = useMemo(() => {
     return orders.length > 1
@@ -769,32 +772,20 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
     [orders, settings]
   );
 
-  const supportsFileShare = useMemo(() => {
+  const whatsappShareUrl = useMemo(
+    () => `https://wa.me/?text=${encodeURIComponent(shareText)}`,
+    [shareText]
+  );
+
+  const supportsNativeShare = useMemo(() => {
     return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   }, []);
 
   useEffect(() => {
     setImagePreviewUrl(null);
+    setPreviewFile(null);
     setPrintHint('');
-    shareAssetRef.current = null;
-    let cancelled = false;
-    // Pre-build JPEG synchronously before user taps Share so WhatsApp keeps user gesture & non-empty file
-    void buildSlipsImageBlob(orders, settings, format === 'thermal', 'image/jpeg')
-      .then(({ blob, dataUrl }) => {
-        if (cancelled) return;
-        const file = new File([blob], `${fileBaseName}.jpg`, {
-          type: 'image/jpeg',
-          lastModified: Date.now(),
-        });
-        shareAssetRef.current = { file, dataUrl };
-      })
-      .catch(() => {
-        // Will fall back to on-demand generation or text share
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [format, orders, settings, fileBaseName]);
+  }, [format, orders, settings]);
 
   useEffect(() => {
     const clearTimer = () => {
@@ -857,6 +848,15 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
     }
   };
 
+  const handleCopyText = async () => {
+    try {
+      await navigator.clipboard.writeText(shareText);
+      setPrintHint('Order slip details copied. You can paste them directly into WhatsApp.');
+    } catch {
+      setPrintHint('Could not copy automatically. Tap the WhatsApp button to share directly.');
+    }
+  };
+
   const handleSaveImage = async () => {
     setSavingImage(true);
     setPrintHint('');
@@ -868,10 +868,15 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
         'image/png'
       );
       const filename = `${fileBaseName}.png`;
+      const file = new File([blob], filename, {
+        type: 'image/png',
+        lastModified: Date.now(),
+      });
+      setPreviewFile(file);
       setImagePreviewUrl(dataUrl);
       triggerDownload(blob, filename);
       setPrintHint(
-        `Saved "${filename}" to your Files / Downloads folder. If it didn't download here, long-press (mobile) or right-click (PC) the image below to save it.`
+        `Saved "${filename}". If you want to send this image in WhatsApp, long-press to save to Gallery and attach it, or tap "WhatsApp" to send the full text slip.`
       );
     } catch {
       setPrintHint('Could not create label image. Please try Print or Download HTML.');
@@ -880,65 +885,41 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
     }
   };
 
-  const handleShareImage = async () => {
+  // Share guaranteed non-empty text only (avoids Android WhatsApp "Can't send empty message" bug when files + text are mixed)
+  const handleShareText = async () => {
     setPrintHint('');
-    const title =
-      orders.length > 1
-        ? `${orders.length} Shipping Labels`
-        : `Order Slip #${orders[0]?.orderNumber || ''}`;
-
+    if (!supportsNativeShare) {
+      await handleCopyText();
+      return;
+    }
     try {
-      // Use pre-generated JPEG immediately so navigator.share keeps the tap gesture alive
-      let asset = shareAssetRef.current;
-      if (!asset) {
-        setSavingImage(true);
-        const { blob, dataUrl } = await buildSlipsImageBlob(
-          orders,
-          settings,
-          format === 'thermal',
-          'image/jpeg'
-        );
-        asset = {
-          file: new File([blob], `${fileBaseName}.jpg`, {
-            type: 'image/jpeg',
-            lastModified: Date.now(),
-          }),
-          dataUrl,
-        };
-        shareAssetRef.current = asset;
-      }
-
-      const canSendFile =
-        typeof navigator.canShare === 'function' &&
-        asset.file.size > 0 &&
-        navigator.canShare({ files: [asset.file] });
-
-      if (canSendFile) {
-        await navigator.share({
-          files: [asset.file],
-          title,
-          text: shareText,
-        });
-      } else {
-        await navigator.share({
-          title,
-          text: shareText,
-        });
-      }
+      await navigator.share({ text: shareText });
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
-      // Fallback: if sharing file + text fails on strict WebViews, share formatted text cleanly
-      try {
-        await navigator.share({
-          title,
-          text: shareText,
-        });
-      } catch (err2) {
-        if (err2 instanceof Error && err2.name === 'AbortError') return;
-        setPrintHint('Could not share label directly. Tap "Save Image" to save or send it.');
-      }
-    } finally {
-      setSavingImage(false);
+      await handleCopyText();
+    }
+  };
+
+  // Optional image-only share from inside PNG preview (never mixes text + files)
+  const handleSharePreviewImage = async () => {
+    setPrintHint('');
+    if (!previewFile || !supportsNativeShare) {
+      setPrintHint('Long-press the image above to save it to your Gallery, then attach it in WhatsApp.');
+      return;
+    }
+    const canSendFile =
+      typeof navigator.canShare === 'function' &&
+      previewFile.size > 0 &&
+      navigator.canShare({ files: [previewFile] });
+    if (!canSendFile) {
+      setPrintHint('Your device does not support direct image sharing here. Long-press the image above to save it to Gallery.');
+      return;
+    }
+    try {
+      await navigator.share({ files: [previewFile] });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      setPrintHint('Long-press the image above to save it to Gallery, then send it in WhatsApp.');
     }
   };
 
@@ -1042,8 +1023,20 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
                   alt={fileBaseName}
                   className="w-full max-w-[380px] mx-auto rounded-lg border border-slate-300 bg-white shadow-sm"
                 />
+                <div className="flex items-center justify-center gap-2">
+                  {supportsNativeShare && previewFile && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSharePreviewImage()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111820] text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share Image Only</span>
+                    </button>
+                  )}
+                </div>
                 <p className="text-center text-xs text-slate-500 dark:text-slate-400">
-                  Long-press (mobile) or right-click (computer) the image to save it directly.
+                  Long-press (mobile) or right-click (computer) the image to save it to your Gallery.
                 </p>
               </div>
             ) : (
@@ -1067,29 +1060,40 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
               </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={handleDownloadHtml}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>HTML file</span>
-              </button>
-
-              <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={onClose}
-                  className="px-3 py-2 text-sm font-medium rounded-lg text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  onClick={handleDownloadHtml}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
                 >
-                  {t(uiLang, 'Close', 'Band Karain')}
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>HTML file</span>
                 </button>
-                {supportsFileShare && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyText()}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5 shrink-0" />
+                  <span>Copy text</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <a
+                  href={whatsappShareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-800 dark:text-emerald-200 cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>WhatsApp</span>
+                </a>
+                {supportsNativeShare && (
                   <button
                     type="button"
-                    disabled={savingImage}
-                    onClick={() => void handleShareImage()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111820] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
+                    onClick={() => void handleShareText()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111820] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
                   >
                     <Share2 className="w-4 h-4 shrink-0" />
                     <span>Share</span>
@@ -1099,7 +1103,7 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
                   type="button"
                   disabled={savingImage}
                   onClick={() => void handleSaveImage()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-800 dark:text-emerald-200 cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111820] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
                 >
                   <ImageDown className="w-4 h-4 shrink-0" />
                   <span>{savingImage ? 'Creating...' : 'Save Image'}</span>
