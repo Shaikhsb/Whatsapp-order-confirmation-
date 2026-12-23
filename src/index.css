@@ -61,39 +61,44 @@ h1, h2, h3, .font-display {
 }
 
 @media print {
-  body * {
-    visibility: hidden;
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
   }
-  #printable-slip,
-  #printable-slip * {
-    visibility: visible;
+  #root {
+    display: none !important;
   }
-  #printable-slip {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
+  #printable-slip-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
     background: #ffffff !important;
     color: #000000 !important;
-    padding: 0;
-    box-shadow: none !important;
-    border: none !important;
   }
-  .slip-card {
+  #printable-slip-root .slip-card {
     page-break-after: always;
     break-after: page;
     box-shadow: none !important;
     border-color: #000000 !important;
+    border-radius: 0 !important;
+    margin: 0 auto 12px !important;
   }
-  .slip-card:last-child {
+  #printable-slip-root .slip-card:last-child {
     page-break-after: auto;
     break-after: auto;
+    margin-bottom: 0 !important;
   }
-  .slip-thermal {
+  #printable-slip-root .slip-thermal {
     width: 4in !important;
     max-width: 4in !important;
     min-height: 5.6in;
-    padding: 0.25in !important;
+    padding: 0.22in !important;
     margin: 0 auto !important;
     border: 1px solid #000000 !important;
   }

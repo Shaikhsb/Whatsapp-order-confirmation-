@@ -601,28 +601,31 @@ export function OrdersDashboard({
                             </button>
 
                             <button
+                              type="button"
                               onClick={() => onCopyTrackingLink(order)}
                               title="Copy customer tracking link"
                               aria-label={`Copy tracking link ${order.orderNumber}`}
-                              className="p-1.5 rounded-md text-slate-500 hover:text-emerald-700 dark:text-slate-400 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                              className="p-1.5 rounded-md text-slate-500 hover:text-emerald-700 dark:text-slate-400 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                             >
                               <Link2 className="w-4 h-4" />
                             </button>
 
                             <button
+                              type="button"
                               onClick={() => onPrintSlip(order)}
                               title={t(uiLang, 'Print Slip', 'Slip Print')}
                               aria-label={`Print slip ${order.orderNumber}`}
-                              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                             >
                               <Printer className="w-4 h-4" />
                             </button>
 
                             <button
+                              type="button"
                               onClick={() => onEditOrder(order)}
                               title={t(uiLang, 'Edit Order', 'Edit')}
                               aria-label={`Edit order ${order.orderNumber}`}
-                              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                             >
                               <Pencil className="w-4 h-4" />
                             </button>
@@ -756,23 +759,26 @@ export function OrdersDashboard({
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
+                          type="button"
                           onClick={() => onCopyTrackingLink(order)}
                           aria-label="Copy tracking link"
-                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
                         >
                           <Link2 className="w-4 h-4" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => onPrintSlip(order)}
                           aria-label="Print slip"
-                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
                         >
                           <Printer className="w-4 h-4" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => onEditOrder(order)}
                           aria-label="Edit order"
-                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
