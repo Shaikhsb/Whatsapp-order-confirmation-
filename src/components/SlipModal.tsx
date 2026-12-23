@@ -372,10 +372,44 @@ function renderSingleSlipCanvas(
   return canvas;
 }
 
-function buildSlipsPngBlob(
+function buildSlipShareText(orders: Order[], settings: ShopSettings): string {
+  return orders
+    .map((order) => {
+      const total = calcOrderTotal(order);
+      const payLabel =
+        order.paymentStatus === 'Paid'
+          ? 'PAID'
+          : getPaymentLabel(order.paymentMethod, settings.currency);
+      const itemsLine = order.items
+        .map((it) => `• ${it.qty}× ${it.name} — ${formatCurrencyAmount(it.qty * it.price, settings)}`)
+        .join('\n');
+      const lines = [
+        `*${settings.shopName}* — Order Slip #${order.orderNumber}`,
+        `Date: ${order.date}`,
+        `Customer: ${order.customerName}`,
+        `Phone: ${order.phone}`,
+        `Address: ${order.address}${order.city ? `, ${order.city}` : ''}`,
+        '',
+        itemsLine,
+        '',
+        `*${payLabel}: ${formatCurrencyAmount(total, settings)}*`,
+      ];
+      if (order.courier || order.trackingNumber) {
+        lines.push(`Courier: ${order.courier || '-'}${order.trackingNumber ? ` (${order.trackingNumber})` : ''}`);
+      }
+      if (order.notes) {
+        lines.push(`Note: ${order.notes}`);
+      }
+      return lines.join('\n');
+    })
+    .join('\n\n──────────\n\n');
+}
+
+function buildSlipsImageBlob(
   orders: Order[],
   settings: ShopSettings,
-  thermal: boolean
+  thermal: boolean,
+  mimeType: 'image/png' | 'image/jpeg' = 'image/png'
 ): Promise<{ blob: Blob; dataUrl: string }> {
   const canvases = orders.map((order) => renderSingleSlipCanvas(order, settings, thermal));
   let finalCanvas = canvases[0];
@@ -399,15 +433,16 @@ function buildSlipsPngBlob(
     finalCanvas = combined;
   }
 
-  const dataUrl = finalCanvas.toDataURL('image/png');
+  const quality = mimeType === 'image/jpeg' ? 0.94 : 1;
+  const dataUrl = finalCanvas.toDataURL(mimeType, quality);
   return new Promise((resolve, reject) => {
     finalCanvas.toBlob(
       (blob) => {
-        if (blob) resolve({ blob, dataUrl });
-        else reject(new Error('Could not create PNG image.'));
+        if (blob && blob.size > 0) resolve({ blob, dataUrl });
+        else reject(new Error('Could not create label image.'));
       },
-      'image/png',
-      1
+      mimeType,
+      quality
     );
   });
 }
@@ -721,12 +756,18 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
   const [savingImage, setSavingImage] = useState(false);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const printTimerRef = useRef<number | null>(null);
+  const shareAssetRef = useRef<{ file: File; dataUrl: string } | null>(null);
 
   const fileBaseName = useMemo(() => {
     return orders.length > 1
       ? `shipping-labels-${orders.length}`
       : `order-slip-${(orders[0]?.orderNumber || 'label').replace(/[^a-zA-Z0-9_-]/g, '')}`;
   }, [orders]);
+
+  const shareText = useMemo(
+    () => buildSlipShareText(orders, settings),
+    [orders, settings]
+  );
 
   const supportsFileShare = useMemo(() => {
     return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -735,7 +776,25 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
   useEffect(() => {
     setImagePreviewUrl(null);
     setPrintHint('');
-  }, [format, orders]);
+    shareAssetRef.current = null;
+    let cancelled = false;
+    // Pre-build JPEG synchronously before user taps Share so WhatsApp keeps user gesture & non-empty file
+    void buildSlipsImageBlob(orders, settings, format === 'thermal', 'image/jpeg')
+      .then(({ blob, dataUrl }) => {
+        if (cancelled) return;
+        const file = new File([blob], `${fileBaseName}.jpg`, {
+          type: 'image/jpeg',
+          lastModified: Date.now(),
+        });
+        shareAssetRef.current = { file, dataUrl };
+      })
+      .catch(() => {
+        // Will fall back to on-demand generation or text share
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [format, orders, settings, fileBaseName]);
 
   useEffect(() => {
     const clearTimer = () => {
@@ -802,7 +861,12 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
     setSavingImage(true);
     setPrintHint('');
     try {
-      const { blob, dataUrl } = await buildSlipsPngBlob(orders, settings, format === 'thermal');
+      const { blob, dataUrl } = await buildSlipsImageBlob(
+        orders,
+        settings,
+        format === 'thermal',
+        'image/png'
+      );
       const filename = `${fileBaseName}.png`;
       setImagePreviewUrl(dataUrl);
       triggerDownload(blob, filename);
@@ -817,30 +881,62 @@ export function SlipModal({ uiLang, orders, settings, onClose }: SlipModalProps)
   };
 
   const handleShareImage = async () => {
-    setSavingImage(true);
     setPrintHint('');
+    const title =
+      orders.length > 1
+        ? `${orders.length} Shipping Labels`
+        : `Order Slip #${orders[0]?.orderNumber || ''}`;
+
     try {
-      const { blob, dataUrl } = await buildSlipsPngBlob(orders, settings, format === 'thermal');
-      const filename = `${fileBaseName}.png`;
-      const file = new File([blob], filename, { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      // Use pre-generated JPEG immediately so navigator.share keeps the tap gesture alive
+      let asset = shareAssetRef.current;
+      if (!asset) {
+        setSavingImage(true);
+        const { blob, dataUrl } = await buildSlipsImageBlob(
+          orders,
+          settings,
+          format === 'thermal',
+          'image/jpeg'
+        );
+        asset = {
+          file: new File([blob], `${fileBaseName}.jpg`, {
+            type: 'image/jpeg',
+            lastModified: Date.now(),
+          }),
+          dataUrl,
+        };
+        shareAssetRef.current = asset;
+      }
+
+      const canSendFile =
+        typeof navigator.canShare === 'function' &&
+        asset.file.size > 0 &&
+        navigator.canShare({ files: [asset.file] });
+
+      if (canSendFile) {
         await navigator.share({
-          files: [file],
-          title:
-            orders.length > 1
-              ? `${orders.length} Shipping Labels`
-              : `Order Slip #${orders[0]?.orderNumber || ''}`,
+          files: [asset.file],
+          title,
+          text: shareText,
         });
       } else {
-        setImagePreviewUrl(dataUrl);
-        triggerDownload(blob, filename);
-        setPrintHint(
-          `Direct sharing is unavailable on this browser. "${filename}" was sent to Downloads — or long-press the image below to save.`
-        );
+        await navigator.share({
+          title,
+          text: shareText,
+        });
       }
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
-      setPrintHint('Could not share label. Tap "Save Image" instead.');
+      // Fallback: if sharing file + text fails on strict WebViews, share formatted text cleanly
+      try {
+        await navigator.share({
+          title,
+          text: shareText,
+        });
+      } catch (err2) {
+        if (err2 instanceof Error && err2.name === 'AbortError') return;
+        setPrintHint('Could not share label directly. Tap "Save Image" to save or send it.');
+      }
     } finally {
       setSavingImage(false);
     }
