@@ -7,6 +7,7 @@ import {
   Minus,
   PackageCheck,
   Plus,
+  Tag,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -37,6 +38,10 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
   const [notes, setNotes] = useState('');
 
   const [selectedCatalog, setSelectedCatalog] = useState<Record<string, number>>({});
+  const [activeCategory, setActiveCategory] = useState<string>('All');
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
+  const [promoError, setPromoError] = useState('');
   const [showCustomItems, setShowCustomItems] = useState(false);
   const [items, setItems] = useState<OrderItem[]>([
     { id: 'it_1', name: '', qty: 1, price: 0 },
@@ -86,6 +91,19 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
     [hook?.products]
   );
 
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of availableProducts) {
+      if (p.category?.trim()) set.add(p.category.trim());
+    }
+    return set.size > 0 ? ['All', ...Array.from(set)] : [];
+  }, [availableProducts]);
+
+  const visibleProducts = useMemo(() => {
+    if (activeCategory === 'All' || categories.length === 0) return availableProducts;
+    return availableProducts.filter((p) => (p.category || '').trim() === activeCategory);
+  }, [availableProducts, activeCategory, categories]);
+
   const combinedItems = useMemo<OrderItem[]>(() => {
     const out: OrderItem[] = [];
     for (const p of availableProducts) {
@@ -110,17 +128,49 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
   }, [availableProducts, selectedCatalog, showCustomItems, items]);
 
   const subtotal = combinedItems.reduce((sum, it) => sum + it.qty * it.price, 0);
-  const total = subtotal + (hook?.defaultDeliveryFee || 0);
+  const freeThreshold = Number(hook?.freeDeliveryThreshold) || 0;
+  const qualifiesFreeDelivery = freeThreshold > 0 && subtotal >= freeThreshold;
+  const deliveryFee = qualifiesFreeDelivery ? 0 : hook?.defaultDeliveryFee || 0;
 
-  const adjustCatalogQty = (productId: string, delta: number) => {
+  const matchedPromo = useMemo(() => {
+    if (!appliedPromo || !hook?.promoCodes) return null;
+    return hook.promoCodes.find((p) => p.active && p.code === appliedPromo) || null;
+  }, [appliedPromo, hook?.promoCodes]);
+
+  const discount = useMemo(() => {
+    if (!matchedPromo || subtotal <= 0) return 0;
+    if (matchedPromo.type === 'percent') {
+      return Math.min(subtotal, Math.round((subtotal * Math.min(100, matchedPromo.value)) / 100));
+    }
+    return Math.min(subtotal, Math.max(0, matchedPromo.value));
+  }, [matchedPromo, subtotal]);
+
+  const total = Math.max(0, subtotal + deliveryFee - discount);
+  const hasActivePromos = (hook?.promoCodes || []).some((p) => p.active);
+
+  const handleApplyPromo = () => {
+    setPromoError('');
+    const code = promoInput.trim().toUpperCase();
+    if (!code) return;
+    const found = (hook?.promoCodes || []).find((p) => p.active && p.code === code);
+    if (!found) {
+      setPromoError('Invalid or expired promo code.');
+      setAppliedPromo(null);
+      return;
+    }
+    setAppliedPromo(found.code);
+  };
+
+  const adjustCatalogQty = (product: CatalogProduct, delta: number) => {
+    const maxAllowed = typeof product.stock === 'number' ? Math.max(0, product.stock) : 99;
     setSelectedCatalog((prev) => {
-      const nextQty = Math.max(0, Math.min(99, (prev[productId] || 0) + delta));
+      const nextQty = Math.max(0, Math.min(maxAllowed, (prev[product.id] || 0) + delta));
       if (nextQty === 0) {
         const clone = { ...prev };
-        delete clone[productId];
+        delete clone[product.id];
         return clone;
       }
-      return { ...prev, [productId]: nextQty };
+      return { ...prev, [product.id]: nextQty };
     });
   };
 
@@ -155,6 +205,9 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
         city: city.trim(),
         address: address.trim(),
         items: combinedItems,
+        deliveryFee,
+        discount,
+        ...(matchedPromo ? { promoCode: matchedPromo.code } : {}),
         paymentMethod,
         notes: notes.trim(),
       };
@@ -193,6 +246,9 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
         city: payload.city,
         address: payload.address,
         items: payload.items,
+        deliveryFee: payload.deliveryFee,
+        discount: payload.discount,
+        promoCode: matchedPromo?.code,
         paymentMethod: payload.paymentMethod,
         notes: payload.notes,
       });
@@ -300,15 +356,38 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
                     </button>
                   </div>
 
+                  {categories.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {categories.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setActiveCategory(cat)}
+                          className={`px-2.5 py-1 text-[11px] font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
+                            activeCategory === cat
+                              ? 'bg-emerald-700 border-emerald-700 text-white'
+                              : 'bg-slate-50 dark:bg-[#0B0F14] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
-                    {availableProducts.map((p) => {
+                    {visibleProducts.map((p) => {
                       const qty = selectedCatalog[p.id] || 0;
                       const safeImg = getSafeHttpsUrl(p.imageUrl);
+                      const outOfStock = typeof p.stock === 'number' && p.stock === 0;
+                      const atStockCap = typeof p.stock === 'number' && qty >= p.stock;
                       return (
                         <div
                           key={p.id}
                           className={`p-2.5 rounded-xl border flex items-center gap-3 transition-colors ${
-                            qty > 0
+                            outOfStock
+                              ? 'opacity-60 border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F14]'
+                              : qty > 0
                               ? 'border-emerald-500 bg-emerald-50/50 dark:border-emerald-700 dark:bg-emerald-950/20'
                               : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0B0F14]'
                           }`}
@@ -328,20 +407,35 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
                             <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                               {p.name}
                             </p>
-                            {p.description && (
+                            {(p.description || p.category) && (
                               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                {p.description}
+                                {p.description || p.category}
                               </p>
                             )}
-                            <p className="text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
-                              {currencySym} {p.price.toLocaleString()}
-                            </p>
+                            <div className="flex items-center gap-2 mt-0.5">
+                              <p className="text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                {currencySym} {p.price.toLocaleString()}
+                              </p>
+                              {outOfStock ? (
+                                <span className="text-[10px] font-semibold text-red-600 dark:text-red-400">
+                                  Out of stock
+                                </span>
+                              ) : typeof p.stock === 'number' && p.stock <= 5 ? (
+                                <span className="text-[10px] font-medium text-amber-700 dark:text-amber-400">
+                                  Only {p.stock} left
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
 
-                          {qty === 0 ? (
+                          {outOfStock ? (
+                            <span className="px-2.5 py-1 text-[10px] font-semibold rounded-md bg-slate-200 dark:bg-slate-800 text-slate-500 shrink-0">
+                              Sold out
+                            </span>
+                          ) : qty === 0 ? (
                             <button
                               type="button"
-                              onClick={() => adjustCatalogQty(p.id, 1)}
+                              onClick={() => adjustCatalogQty(p, 1)}
                               className="px-3 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-[#111820] border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:border-emerald-600 shrink-0"
                             >
                               Add
@@ -351,7 +445,7 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
                               <button
                                 type="button"
                                 aria-label={`Decrease quantity of ${p.name}`}
-                                onClick={() => adjustCatalogQty(p.id, -1)}
+                                onClick={() => adjustCatalogQty(p, -1)}
                                 className="w-7 h-7 rounded-lg bg-white dark:bg-[#111820] border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200"
                               >
                                 <Minus className="w-3.5 h-3.5" />
@@ -361,9 +455,10 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
                               </span>
                               <button
                                 type="button"
+                                disabled={atStockCap}
                                 aria-label={`Increase quantity of ${p.name}`}
-                                onClick={() => adjustCatalogQty(p.id, 1)}
-                                className="w-7 h-7 rounded-lg bg-emerald-700 text-white flex items-center justify-center"
+                                onClick={() => adjustCatalogQty(p, 1)}
+                                className="w-7 h-7 rounded-lg bg-emerald-700 text-white flex items-center justify-center disabled:opacity-40"
                               >
                                 <Plus className="w-3.5 h-3.5" />
                               </button>
@@ -559,6 +654,83 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
                 />
               </label>
 
+              {/* Advance Payment Instructions */}
+              {hook.advancePaymentInstructions &&
+                (paymentMethod === 'Bank Transfer' || paymentMethod === 'EasyPaisa / JazzCash') && (
+                  <div className="rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900/60 p-3.5 space-y-1">
+                    <p className="text-xs font-semibold text-sky-900 dark:text-sky-200">
+                      Payment Instructions
+                    </p>
+                    <p className="text-xs text-sky-800 dark:text-sky-300 whitespace-pre-line leading-relaxed">
+                      {hook.advancePaymentInstructions}
+                    </p>
+                  </div>
+                )}
+
+              {/* Promo Code Input */}
+              {hasActivePromos && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <Tag className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={promoInput}
+                        onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                        placeholder="Promo code (optional)"
+                        className="w-full pl-8 pr-3 py-2 text-xs font-mono uppercase bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    {appliedPromo ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppliedPromo(null);
+                          setPromoInput('');
+                          setPromoError('');
+                        }}
+                        className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 shrink-0"
+                      >
+                        Remove
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleApplyPromo}
+                        className="px-3.5 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shrink-0"
+                      >
+                        Apply
+                      </button>
+                    )}
+                  </div>
+                  {promoError && <p className="text-[11px] text-red-600 dark:text-red-400">{promoError}</p>}
+                  {matchedPromo && (
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                      Code {matchedPromo.code} applied (
+                      {matchedPromo.type === 'percent'
+                        ? `${matchedPromo.value}% off`
+                        : `${currencySym} ${matchedPromo.value.toLocaleString()} off`}
+                      ).
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Free Delivery Progress */}
+              {freeThreshold > 0 && subtotal > 0 && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                    qualifiesFreeDelivery
+                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-900/50'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-900/50'
+                  }`}
+                >
+                  {qualifiesFreeDelivery
+                    ? 'Free delivery unlocked!'
+                    : `Add ${currencySym} ${(freeThreshold - subtotal).toLocaleString()} more for Free Delivery.`}
+                </div>
+              )}
+
               {combinedItems.length > 0 && subtotal > 0 && (
                 <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1">
                   <div className="flex justify-between text-slate-600 dark:text-slate-400">
@@ -570,11 +742,17 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
                   <div className="flex justify-between text-slate-600 dark:text-slate-400">
                     <span>Delivery</span>
                     <span className="font-mono tabular-nums">
-                      {hook.defaultDeliveryFee > 0
-                        ? `${currencySym} ${hook.defaultDeliveryFee.toLocaleString()}`
-                        : 'FREE'}
+                      {deliveryFee > 0 ? `${currencySym} ${deliveryFee.toLocaleString()}` : 'FREE'}
                     </span>
                   </div>
+                  {discount > 0 && (
+                    <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                      <span>Discount{matchedPromo ? ` (${matchedPromo.code})` : ''}</span>
+                      <span className="font-mono tabular-nums">
+                        -{currencySym} {discount.toLocaleString()}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-semibold text-sm text-slate-900 dark:text-slate-100 pt-1 border-t border-slate-200 dark:border-slate-800">
                     <span>Estimated Total</span>
                     <span className="font-mono tabular-nums">

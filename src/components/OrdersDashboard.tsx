@@ -12,6 +12,7 @@ import {
   Plus,
   Printer,
   Search,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ import {
   type TemplateKey,
   type UiLang,
 } from '../types';
+import type { CustomerReviewRecord } from '../lib/firestoreStore';
 import { formatCurrencyAmount } from '../lib/templates';
 import { buildCourierTrackingUrl, getPaymentLabel, normalizePhoneKey } from '../lib/regions';
 import { t } from '../lib/i18n';
@@ -31,6 +33,7 @@ import { t } from '../lib/i18n';
 interface OrdersDashboardProps {
   uiLang: UiLang;
   orders: Order[];
+  reviews: CustomerReviewRecord[];
   settings: ShopSettings;
   soundEnabled: boolean;
   onToggleSound: () => void;
@@ -39,8 +42,10 @@ interface OrdersDashboardProps {
   onEditOrder: (order: Order) => void;
   onDeleteOrder: (id: string) => void;
   onStatusChange: (id: string, status: OrderStatus) => void;
+  onBulkStatusChange: (ids: string[], status: OrderStatus) => void;
   onSendWhatsApp: (order: Order, defaultTemplate: TemplateKey) => void;
   onPrintSlip: (order: Order) => void;
+  onPrintSlipsBulk: (orders: Order[]) => void;
   onCopyTrackingLink: (order: Order) => void;
   onLoadSamples: () => void;
   onExportCsv: () => void;
@@ -69,6 +74,7 @@ function getSuggestedTemplate(status: OrderStatus): TemplateKey {
 export function OrdersDashboard({
   uiLang,
   orders,
+  reviews,
   settings,
   soundEnabled,
   onToggleSound,
@@ -77,8 +83,10 @@ export function OrdersDashboard({
   onEditOrder,
   onDeleteOrder,
   onStatusChange,
+  onBulkStatusChange,
   onSendWhatsApp,
   onPrintSlip,
+  onPrintSlipsBulk,
   onCopyTrackingLink,
   onLoadSamples,
   onExportCsv,
@@ -86,6 +94,15 @@ export function OrdersDashboard({
   const [filter, setFilter] = useState<'all' | OrderStatus>('all');
   const [query, setQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  const reviewByOrderId = useMemo(() => {
+    const map: Record<string, CustomerReviewRecord> = {};
+    for (const r of reviews) {
+      map[r.orderId] = r;
+    }
+    return map;
+  }, [reviews]);
 
   const cancelledByPhone = useMemo(() => {
     const map: Record<string, number> = {};
@@ -142,6 +159,42 @@ export function OrdersDashboard({
       })
       .sort((a, b) => b.createdAt - a.createdAt);
   }, [orders, filter, query]);
+
+  const selectedOrders = useMemo(
+    () => orders.filter((o) => selectedIds.has(o.id)),
+    [orders, selectedIds]
+  );
+
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((o) => selectedIds.has(o.id));
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllFiltered = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const o of filtered) next.delete(o.id);
+      } else {
+        for (const o of filtered) next.add(o.id);
+      }
+      return next;
+    });
+  };
+
+  const applyBulkStatus = (status: OrderStatus) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    onBulkStatusChange(ids, status);
+    setSelectedIds(new Set());
+  };
 
   return (
     <div className="space-y-6">
@@ -348,13 +401,58 @@ export function OrdersDashboard({
         </div>
       ) : (
         <>
+          {/* Bulk Actions Toolbar */}
+          {selectedOrders.length > 0 && (
+            <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                <span>{selectedOrders.length} selected</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  className="font-normal underline text-emerald-700 dark:text-emerald-400"
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['confirmed', 'packed', 'dispatched', 'delivered'] as OrderStatus[]).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => applyBulkStatus(st)}
+                    className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-[#111820] border border-emerald-200 dark:border-emerald-800 text-slate-800 dark:text-slate-100 hover:border-emerald-500"
+                  >
+                    Mark {ORDER_STATUS_META[st].en}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => onPrintSlipsBulk(selectedOrders)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print Labels</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Desktop Table */}
           <div className="hidden md:block bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
-                    <th className="py-3 px-5">{t(uiLang, 'Order', 'Order')}</th>
+                    <th className="py-3 pl-4 pr-2 w-9">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredSelected}
+                        onChange={toggleSelectAllFiltered}
+                        aria-label="Select all visible orders"
+                        className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600 cursor-pointer"
+                      />
+                    </th>
+                    <th className="py-3 px-3">{t(uiLang, 'Order', 'Order')}</th>
                     <th className="py-3 px-4">{t(uiLang, 'Customer', 'Customer')}</th>
                     <th className="py-3 px-4">{t(uiLang, 'Items', 'Samaan')}</th>
                     <th className="py-3 px-4 text-right">{t(uiLang, 'Total', 'Total')}</th>
@@ -366,6 +464,8 @@ export function OrdersDashboard({
                   {filtered.map((order) => {
                     const total = calcOrderTotal(order);
                     const meta = ORDER_STATUS_META[order.status];
+                    const rev = reviewByOrderId[order.id];
+                    const checked = selectedIds.has(order.id);
                     const itemSummary =
                       order.items.length === 0
                         ? '—'
@@ -375,15 +475,37 @@ export function OrdersDashboard({
                     return (
                       <tr
                         key={order.id}
-                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                        className={`transition-colors ${
+                          checked
+                            ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                        }`}
                       >
-                        <td className="py-3.5 px-5 align-top whitespace-nowrap">
+                        <td className="py-3.5 pl-4 pr-2 align-top">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSelect(order.id)}
+                            aria-label={`Select order ${order.orderNumber}`}
+                            className="mt-1 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600 cursor-pointer"
+                          />
+                        </td>
+                        <td className="py-3.5 px-3 align-top whitespace-nowrap">
                           <div className="font-mono font-medium text-slate-900 dark:text-slate-100">
                             #{order.orderNumber}
                           </div>
                           <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
                             {order.date}
                           </div>
+                          {rev && (
+                            <div
+                              title={rev.reviewText || `${rev.rating}/5 star rating`}
+                              className="inline-flex items-center gap-0.5 mt-1 text-[10px] font-mono text-amber-600 dark:text-amber-400"
+                            >
+                              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                              <span>{rev.rating}.0</span>
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-3.5 px-4 align-top">
@@ -548,36 +670,57 @@ export function OrdersDashboard({
             {filtered.map((order) => {
               const total = calcOrderTotal(order);
               const meta = ORDER_STATUS_META[order.status];
+              const rev = reviewByOrderId[order.id];
+              const checked = selectedIds.has(order.id);
               return (
                 <div
                   key={order.id}
-                  className="bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3 overflow-hidden"
+                  className={`bg-white dark:bg-[#111820] border rounded-xl p-4 space-y-3 overflow-hidden ${
+                    checked
+                      ? 'border-emerald-500 dark:border-emerald-700'
+                      : 'border-slate-200 dark:border-slate-800'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          #{order.orderNumber}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{order.date}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 break-words">
-                          {order.customerName}
-                        </h3>
-                        {order.status !== 'cancelled' &&
-                          (cancelledByPhone[normalizePhoneKey(order.phone)] || 0) >= 1 && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900">
-                              <AlertTriangle className="w-2.5 h-2.5" />
-                              <span>Prev cancel</span>
+                    <div className="min-w-0 flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleSelect(order.id)}
+                        aria-label={`Select order ${order.orderNumber}`}
+                        className="mt-1 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums flex-wrap">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
+                            #{order.orderNumber}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{order.date}</span>
+                          {rev && (
+                            <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
+                              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                              {rev.rating}.0
                             </span>
                           )}
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 break-words">
+                            {order.customerName}
+                          </h3>
+                          {order.status !== 'cancelled' &&
+                            (cancelledByPhone[normalizePhoneKey(order.phone)] || 0) >= 1 && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900">
+                                <AlertTriangle className="w-2.5 h-2.5" />
+                                <span>Prev cancel</span>
+                              </span>
+                            )}
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums break-all">
+                          {order.phone}
+                          {order.city ? ` · ${order.city}` : ''}
+                        </p>
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums break-all">
-                        {order.phone}
-                        {order.city ? ` · ${order.city}` : ''}
-                      </p>
                     </div>
                     <div className="text-right shrink-0">
                       <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">

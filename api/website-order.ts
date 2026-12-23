@@ -103,6 +103,7 @@ interface NormalizedOrder {
   items: NormalizedItem[];
   deliveryFee: number;
   discount: number;
+  promoCode?: string;
   paymentMethod: PaymentMethod;
   notes: string;
   source: 'website' | 'shopify' | 'woocommerce' | 'form' | 'test';
@@ -220,6 +221,7 @@ function normalizeIncomingPayload(
       ? num(body.deliveryFee, 0, 1000000, defaultDeliveryFee)
       : defaultDeliveryFee;
   const discount = num(body.discount, 0, 100000000, 0);
+  const rawPromo = str(body.promoCode, 24).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   const orderNumber =
     str(body.orderNumber ?? body.orderId ?? body.id, 40).replace(/^#/, '') ||
     `WEB-${Date.now().toString().slice(-5)}`;
@@ -233,6 +235,7 @@ function normalizeIncomingPayload(
     items,
     deliveryFee,
     discount,
+    ...(rawPromo ? { promoCode: rawPromo } : {}),
     paymentMethod: normalizePaymentMethod(str(body.paymentMethod ?? body.payment, 60)),
     notes: str(body.notes ?? body.note, 1000),
     source:
@@ -457,6 +460,21 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       countryCode?: { stringValue?: string };
       enabled?: { booleanValue?: boolean };
       defaultDeliveryFee?: { integerValue?: string; doubleValue?: number };
+      freeDeliveryThreshold?: { integerValue?: string; doubleValue?: number };
+      promoCodes?: {
+        arrayValue?: {
+          values?: Array<{
+            mapValue?: {
+              fields?: {
+                code?: { stringValue?: string };
+                type?: { stringValue?: string };
+                value?: { integerValue?: string; doubleValue?: number };
+                active?: { booleanValue?: boolean };
+              };
+            };
+          }>;
+        };
+      };
     };
   };
   const ownerId = hookDoc.fields?.ownerId?.stringValue || '';
@@ -466,6 +484,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   const enabled = Boolean(hookDoc.fields?.enabled?.booleanValue);
   const feeField = hookDoc.fields?.defaultDeliveryFee;
   const defaultDeliveryFee = Number(feeField?.doubleValue ?? feeField?.integerValue ?? 0) || 0;
+  const threshField = hookDoc.fields?.freeDeliveryThreshold;
+  const freeDeliveryThreshold = Number(threshField?.doubleValue ?? threshField?.integerValue ?? 0) || 0;
+  const hookPromos = (hookDoc.fields?.promoCodes?.arrayValue?.values || []).map((v) => {
+    const f = v.mapValue?.fields;
+    return {
+      code: (f?.code?.stringValue || '').toUpperCase(),
+      type: f?.type?.stringValue === 'fixed' ? 'fixed' : 'percent',
+      value: Number(f?.value?.doubleValue ?? f?.value?.integerValue ?? 0) || 0,
+      active: Boolean(f?.active?.booleanValue),
+    };
+  });
 
   if (!ownerId || !enabled) {
     sendJson(res, 403, { error: 'Store webhook is currently paused.' });
@@ -478,12 +507,51 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
+  // Re-validate free delivery & promo discount server-side for public form orders
+  if (normalized.source === 'form') {
+    const subtotal = normalized.items.reduce((sum, it) => sum + it.qty * it.price, 0);
+    normalized.deliveryFee =
+      freeDeliveryThreshold > 0 && subtotal >= freeDeliveryThreshold ? 0 : defaultDeliveryFee;
+    normalized.discount = 0;
+    if (normalized.promoCode) {
+      const match = hookPromos.find((p) => p.active && p.code === normalized.promoCode);
+      if (match) {
+        normalized.discount =
+          match.type === 'percent'
+            ? Math.min(subtotal, Math.round((subtotal * Math.min(100, match.value)) / 100))
+            : Math.min(subtotal, Math.max(0, match.value));
+      } else {
+        delete normalized.promoCode;
+      }
+    }
+  }
+
   // 2. Write validated incoming order into /incomingOrders/{orderKey} via Firestore REST :commit
   const orderKey = `in_${crypto.randomBytes(12).toString('hex')}`;
   const docPath = `projects/${fbCfg.projectId}/databases/${fbCfg.firestoreDatabaseId}/documents/incomingOrders/${orderKey}`;
   const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     fbCfg.projectId
   )}/databases/${encodeURIComponent(fbCfg.firestoreDatabaseId)}/documents:commit`;
+
+  const fields: Record<string, unknown> = {
+    hookKey: { stringValue: hookKey },
+    ownerId: { stringValue: ownerId },
+    orderNumber: { stringValue: normalized.orderNumber },
+    customerName: { stringValue: normalized.customerName },
+    phone: { stringValue: normalized.phone },
+    city: { stringValue: normalized.city },
+    address: { stringValue: normalized.address },
+    items: toFirestoreValue(normalized.items),
+    deliveryFee: toFirestoreValue(normalized.deliveryFee),
+    discount: toFirestoreValue(normalized.discount),
+    paymentMethod: { stringValue: normalized.paymentMethod },
+    notes: { stringValue: normalized.notes },
+    source: { stringValue: normalized.source },
+    status: { stringValue: 'new' },
+  };
+  if (normalized.promoCode) {
+    fields.promoCode = { stringValue: normalized.promoCode };
+  }
 
   const commitRes = await fetch(commitUrl, {
     method: 'POST',
@@ -493,22 +561,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         {
           update: {
             name: docPath,
-            fields: {
-              hookKey: { stringValue: hookKey },
-              ownerId: { stringValue: ownerId },
-              orderNumber: { stringValue: normalized.orderNumber },
-              customerName: { stringValue: normalized.customerName },
-              phone: { stringValue: normalized.phone },
-              city: { stringValue: normalized.city },
-              address: { stringValue: normalized.address },
-              items: toFirestoreValue(normalized.items),
-              deliveryFee: toFirestoreValue(normalized.deliveryFee),
-              discount: toFirestoreValue(normalized.discount),
-              paymentMethod: { stringValue: normalized.paymentMethod },
-              notes: { stringValue: normalized.notes },
-              source: { stringValue: normalized.source },
-              status: { stringValue: 'new' },
-            },
+            fields,
           },
           updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
           currentDocument: { exists: false },

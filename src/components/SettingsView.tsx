@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Bell, BellOff, Download, LogOut, Save, Volume2 } from 'lucide-react';
+import { Bell, BellOff, Download, LogOut, Plus, Save, Tag, Trash2, Volume2 } from 'lucide-react';
 import {
   ALL_MSG_LANGS,
   COUNTRY_CODES,
   CURRENCIES,
   type CurrencyCode,
   type MsgLang,
+  type PromoCode,
   type ShopSettings,
   type UiLang,
 } from '../types';
@@ -38,9 +39,32 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [form, setForm] = useState<ShopSettings>(settings);
   const [saving, setSaving] = useState(false);
+  const [newPromoCode, setNewPromoCode] = useState('');
+  const [newPromoType, setNewPromoType] = useState<'percent' | 'fixed'>('percent');
+  const [newPromoValue, setNewPromoValue] = useState('10');
 
   const region = getRegionProfile(form.currency);
   const logoPreview = getSafeHttpsUrl(form.shopLogoUrl);
+  const promoList = form.promoCodes || [];
+
+  const handleAddPromo = () => {
+    const clean = newPromoCode
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 24);
+    const val = Math.max(0, Number(newPromoValue) || 0);
+    if (!clean || val <= 0 || promoList.length >= 10) return;
+    if (promoList.some((p) => p.code === clean)) return;
+    const entry: PromoCode = {
+      code: clean,
+      type: newPromoType,
+      value: newPromoType === 'percent' ? Math.min(100, val) : val,
+      active: true,
+    };
+    setForm({ ...form, promoCodes: [...promoList, entry] });
+    setNewPromoCode('');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -261,6 +285,132 @@ export function SettingsView({
               />
             </label>
           </div>
+        </div>
+
+        {/* Free Delivery, Promo Codes & Advance Payment */}
+        <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Free Delivery, Promo Codes &amp; Payment Details
+          </h2>
+
+          <label className="block space-y-1.5 sm:max-w-xs">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              Free Delivery Above ({form.currency}) — 0 = Off
+            </span>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={form.freeDeliveryThreshold ?? 0}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  freeDeliveryThreshold: Math.max(0, parseFloat(e.target.value) || 0),
+                })
+              }
+              className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
+            />
+          </label>
+
+          <div className="space-y-2">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              Promo Codes (Up to 10, active on Order Form)
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                maxLength={24}
+                value={newPromoCode}
+                onChange={(e) => setNewPromoCode(e.target.value.toUpperCase())}
+                placeholder="EID10"
+                className="w-32 px-3 py-2 text-xs font-mono uppercase bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+              <select
+                value={newPromoType}
+                onChange={(e) => setNewPromoType(e.target.value as 'percent' | 'fixed')}
+                className="px-2.5 py-2 text-xs bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
+              >
+                <option value="percent">% Off</option>
+                <option value="fixed">Flat {form.currency}</option>
+              </select>
+              <input
+                type="number"
+                min="1"
+                step="any"
+                value={newPromoValue}
+                onChange={(e) => setNewPromoValue(e.target.value)}
+                className="w-24 px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={handleAddPromo}
+                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Code</span>
+              </button>
+            </div>
+            {promoList.length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {promoList.map((p) => (
+                  <div
+                    key={p.code}
+                    className={`inline-flex items-center gap-2 px-2.5 py-1 text-xs rounded-lg border ${
+                      p.active
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    <Tag className="w-3 h-3" />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          promoCodes: promoList.map((x) =>
+                            x.code === p.code ? { ...x, active: !x.active } : x
+                          ),
+                        })
+                      }
+                      className="font-mono font-semibold"
+                    >
+                      {p.code}
+                    </button>
+                    <span className="font-mono">
+                      {p.type === 'percent' ? `${p.value}%` : `${form.currency} ${p.value}`}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Remove promo ${p.code}`}
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          promoCodes: promoList.filter((x) => x.code !== p.code),
+                        })
+                      }
+                      className="text-slate-400 hover:text-red-600"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <label className="block space-y-1.5">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              Advance Payment Details (Shown for Bank Transfer / Wallet on Order Form)
+            </span>
+            <textarea
+              rows={3}
+              maxLength={500}
+              value={form.advancePaymentInstructions || ''}
+              onChange={(e) => setForm({ ...form, advancePaymentInstructions: e.target.value })}
+              placeholder="e.g. JazzCash / EasyPaisa: 0300-1234567 (Account Title: Ali Traders)&#10;Please send screenshot on WhatsApp after transfer."
+              className="w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 resize-none"
+            />
+          </label>
         </div>
 
         <div className="pt-2 flex justify-end">

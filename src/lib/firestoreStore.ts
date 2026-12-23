@@ -27,7 +27,9 @@ import {
   type OrderItem,
   type OrderStatus,
   type PaymentMethod,
+  type PromoCode,
   type ShopSettings,
+  type StatusHistoryMap,
   type StoreHookDoc,
   type TemplateKey,
   type TemplateStore,
@@ -59,7 +61,58 @@ export function sanitizeCatalogProducts(products: CatalogProduct[] | undefined):
     if (img) clean.imageUrl = img.slice(0, 500);
     const desc = clampStr(p?.description, 200);
     if (desc) clean.description = desc;
+    const cat = clampStr(p?.category, 60);
+    if (cat) clean.category = cat;
+    if (typeof p?.stock === 'number' && Number.isFinite(p.stock) && p.stock >= 0) {
+      clean.stock = Math.min(100000, Math.floor(p.stock));
+    }
     out.push(clean);
+  }
+  return out;
+}
+
+export function sanitizePromoCodes(codes: PromoCode[] | undefined): PromoCode[] {
+  if (!Array.isArray(codes)) return [];
+  const seen = new Set<string>();
+  const out: PromoCode[] = [];
+  for (const c of codes.slice(0, 10)) {
+    const code = (c?.code || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 24);
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    const type: 'percent' | 'fixed' = c?.type === 'fixed' ? 'fixed' : 'percent';
+    const rawVal = Math.max(0, Number(c?.value) || 0);
+    const value = type === 'percent' ? Math.min(100, rawVal) : Math.min(10000000, rawVal);
+    out.push({
+      code,
+      type,
+      value,
+      active: typeof c?.active === 'boolean' ? c.active : true,
+    });
+  }
+  return out;
+}
+
+function sanitizeStatusHistory(raw: unknown): StatusHistoryMap {
+  if (!raw || typeof raw !== 'object') return {};
+  const allowed: OrderStatus[] = [
+    'pending',
+    'sent',
+    'confirmed',
+    'packed',
+    'dispatched',
+    'delivered',
+    'cancelled',
+  ];
+  const out: StatusHistoryMap = {};
+  const src = raw as Record<string, unknown>;
+  for (const k of allowed) {
+    const val = src[k];
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      out[k] = val;
+    }
   }
   return out;
 }
@@ -81,6 +134,13 @@ export async function fetchUserShopConfig(uid: string): Promise<ShopSettings> {
         typeof d.deliveryEstimate === 'string'
           ? d.deliveryEstimate
           : DEFAULT_SETTINGS.deliveryEstimate,
+      freeDeliveryThreshold:
+        typeof d.freeDeliveryThreshold === 'number' && d.freeDeliveryThreshold >= 0
+          ? d.freeDeliveryThreshold
+          : 0,
+      promoCodes: sanitizePromoCodes(d.promoCodes as PromoCode[] | undefined),
+      advancePaymentInstructions:
+        typeof d.advancePaymentInstructions === 'string' ? d.advancePaymentInstructions : '',
       countryCode: typeof d.countryCode === 'string' ? d.countryCode : DEFAULT_SETTINGS.countryCode,
       currency: d.currency || DEFAULT_SETTINGS.currency,
       defaultDeliveryFee:
@@ -110,6 +170,12 @@ export async function saveUserShopConfig(uid: string, settings: ShopSettings): P
       shopLogoUrl: getSafeHttpsUrl(settings.shopLogoUrl).slice(0, 500),
       shopTagline: clampStr(settings.shopTagline, 160),
       deliveryEstimate: clampStr(settings.deliveryEstimate, 80),
+      freeDeliveryThreshold: Math.min(
+        100000000,
+        Math.max(0, Number(settings.freeDeliveryThreshold) || 0)
+      ),
+      promoCodes: sanitizePromoCodes(settings.promoCodes),
+      advancePaymentInstructions: clampStr(settings.advancePaymentInstructions, 500),
       countryCode: (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92',
       currency: settings.currency,
       defaultDeliveryFee: Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0)),
@@ -163,9 +229,11 @@ export async function fetchUserOrders(uid: string): Promise<Order[]> {
         items: Array.isArray(d.items) ? d.items : [],
         deliveryFee: Number(d.deliveryFee) || 0,
         discount: Number(d.discount) || 0,
+        promoCode: typeof d.promoCode === 'string' ? d.promoCode : undefined,
         paymentMethod: d.paymentMethod || 'COD',
         paymentStatus: d.paymentStatus || 'Unpaid',
         status: d.status || 'pending',
+        statusHistory: sanitizeStatusHistory(d.statusHistory),
         courier: String(d.courier || ''),
         trackingNumber: String(d.trackingNumber || ''),
         notes: String(d.notes || ''),
@@ -219,6 +287,12 @@ export async function createCloudOrder(uid: string, order: Order): Promise<void>
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+    if (order.promoCode) {
+      payload.promoCode = clampStr(order.promoCode, 24);
+    }
+    const initHistory = sanitizeStatusHistory(order.statusHistory);
+    if (!initHistory[order.status]) initHistory[order.status] = order.createdAt || Date.now();
+    payload.statusHistory = initHistory;
     if (typeof order.lastMessagedAt === 'number') {
       payload.lastMessagedAt = order.lastMessagedAt;
     }
@@ -252,6 +326,12 @@ export async function updateCloudOrder(uid: string, order: Order): Promise<void>
       date: /^\d{4}-\d{2}-\d{2}$/.test(order.date) ? order.date : '2026-01-01',
       updatedAt: serverTimestamp(),
     };
+    if (order.promoCode) {
+      payload.promoCode = clampStr(order.promoCode, 24);
+    }
+    if (order.statusHistory) {
+      payload.statusHistory = sanitizeStatusHistory(order.statusHistory);
+    }
     if (typeof order.lastMessagedAt === 'number') {
       payload.lastMessagedAt = order.lastMessagedAt;
     }
@@ -267,14 +347,19 @@ export async function updateCloudOrder(uid: string, order: Order): Promise<void>
 export async function updateCloudOrderStatus(
   uid: string,
   orderId: string,
-  status: OrderStatus
+  status: OrderStatus,
+  statusHistory?: StatusHistoryMap
 ): Promise<void> {
   const path = `users/${uid}/orders/${orderId}`;
   try {
-    await updateDoc(doc(db, 'users', uid, 'orders', orderId), {
+    const payload: Record<string, unknown> = {
       status,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (statusHistory) {
+      payload.statusHistory = sanitizeStatusHistory(statusHistory);
+    }
+    await updateDoc(doc(db, 'users', uid, 'orders', orderId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -423,6 +508,7 @@ function buildConfirmationSummary(order: Order, settings: ShopSettings) {
     courier: clampStr(order.courier, 60),
     trackingNumber: clampStr(order.trackingNumber, 80),
     fulfillmentStatus: order.status,
+    statusHistory: sanitizeStatusHistory(order.statusHistory),
   };
 }
 
@@ -439,6 +525,12 @@ export async function ensureOrderConfirmation(
   const path = `confirmations/${token}`;
   const summary = buildConfirmationSummary(order, settings);
   const desiredStatus = mapOrderStatusToConfirmationStatus(order.status);
+  if (!summary.statusHistory.pending) {
+    summary.statusHistory.pending = order.createdAt || Date.now();
+  }
+  if (!summary.statusHistory[order.status]) {
+    summary.statusHistory[order.status] = Date.now();
+  }
 
   try {
     const ref = doc(db, 'confirmations', token);
@@ -459,8 +551,13 @@ export async function ensureOrderConfirmation(
         (currentData.status === 'confirmed' || currentData.status === 'cancelled')
           ? currentData.status
           : desiredStatus;
+      const mergedHistory: StatusHistoryMap = {
+        ...sanitizeStatusHistory(currentData.statusHistory),
+        ...summary.statusHistory,
+      };
       await updateDoc(ref, {
         ...summary,
+        statusHistory: mergedHistory,
         status: nextStatus,
         updatedAt: serverTimestamp(),
       });
@@ -488,16 +585,23 @@ export async function syncOrderConfirmationStatus(
   token: string | undefined,
   status: OrderStatus,
   courier?: string,
-  trackingNumber?: string
+  trackingNumber?: string,
+  statusHistory?: StatusHistoryMap
 ): Promise<void> {
   if (!token || !/^[a-zA-Z0-9_-]{20,64}$/.test(token)) return;
   try {
     const ref = doc(db, 'confirmations', token);
     const snap = await getDoc(ref);
     if (!snap.exists()) return;
+    const mergedHistory: StatusHistoryMap = {
+      ...sanitizeStatusHistory(snap.data().statusHistory),
+      ...sanitizeStatusHistory(statusHistory),
+      [status]: statusHistory?.[status] || Date.now(),
+    };
     const payload: Record<string, unknown> = {
       status: mapOrderStatusToConfirmationStatus(status),
       fulfillmentStatus: status,
+      statusHistory: mergedHistory,
       updatedAt: serverTimestamp(),
     };
     if (courier !== undefined) payload.courier = clampStr(courier, 60);
@@ -517,6 +621,35 @@ export async function deleteOrderConfirmation(token: string | undefined): Promis
   }
 }
 
+function mapConfirmationDoc(id: string, d: Record<string, unknown>): OrderConfirmationDoc {
+  return {
+    token: id,
+    orderId: String(d.orderId || ''),
+    orderNumber: String(d.orderNumber || ''),
+    shopName: String(d.shopName || 'Online Store'),
+    shopLogoUrl: typeof d.shopLogoUrl === 'string' ? getSafeHttpsUrl(d.shopLogoUrl) : '',
+    deliveryEstimate: typeof d.deliveryEstimate === 'string' ? d.deliveryEstimate : '',
+    customerFirstName: String(d.customerFirstName || 'Customer'),
+    itemsSummary: String(d.itemsSummary || ''),
+    totalDisplay: String(d.totalDisplay || ''),
+    paymentMethod: (d.paymentMethod as PaymentMethod) || 'COD',
+    city: String(d.city || ''),
+    courier: typeof d.courier === 'string' ? d.courier : '',
+    trackingNumber: typeof d.trackingNumber === 'string' ? d.trackingNumber : '',
+    fulfillmentStatus: (d.fulfillmentStatus as OrderStatus) || undefined,
+    statusHistory: sanitizeStatusHistory(d.statusHistory),
+    rating: typeof d.rating === 'number' ? d.rating : undefined,
+    reviewText: typeof d.reviewText === 'string' ? d.reviewText : undefined,
+    reviewedAt:
+      d.reviewedAt instanceof Timestamp
+        ? d.reviewedAt.toMillis()
+        : typeof d.reviewedAt === 'number'
+        ? d.reviewedAt
+        : undefined,
+    status: (d.status as ConfirmationStatus) || 'pending',
+  };
+}
+
 export async function fetchCustomerConfirmation(
   token: string
 ): Promise<OrderConfirmationDoc | null> {
@@ -525,27 +658,34 @@ export async function fetchCustomerConfirmation(
   try {
     const snap = await getDoc(doc(db, 'confirmations', token));
     if (!snap.exists()) return null;
-    const d = snap.data();
-    return {
-      token: snap.id,
-      orderId: String(d.orderId || ''),
-      orderNumber: String(d.orderNumber || ''),
-      shopName: String(d.shopName || 'Online Store'),
-      shopLogoUrl: typeof d.shopLogoUrl === 'string' ? getSafeHttpsUrl(d.shopLogoUrl) : '',
-      deliveryEstimate: typeof d.deliveryEstimate === 'string' ? d.deliveryEstimate : '',
-      customerFirstName: String(d.customerFirstName || 'Customer'),
-      itemsSummary: String(d.itemsSummary || ''),
-      totalDisplay: String(d.totalDisplay || ''),
-      paymentMethod: d.paymentMethod || 'COD',
-      city: String(d.city || ''),
-      courier: typeof d.courier === 'string' ? d.courier : '',
-      trackingNumber: typeof d.trackingNumber === 'string' ? d.trackingNumber : '',
-      fulfillmentStatus: (d.fulfillmentStatus as OrderStatus) || undefined,
-      status: (d.status as ConfirmationStatus) || 'pending',
-    };
+    return mapConfirmationDoc(snap.id, snap.data() as Record<string, unknown>);
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
   }
+}
+
+export function subscribeCustomerConfirmation(
+  token: string,
+  onData: (docData: OrderConfirmationDoc | null) => void,
+  onError?: () => void
+): () => void {
+  if (!/^[a-zA-Z0-9_-]{20,64}$/.test(token)) {
+    onData(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'confirmations', token),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(mapConfirmationDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    () => {
+      onError?.();
+    }
+  );
 }
 
 export async function submitCustomerConfirmation(
@@ -564,6 +704,25 @@ export async function submitCustomerConfirmation(
   }
 }
 
+export async function submitCustomerReview(
+  token: string,
+  rating: number,
+  reviewText: string
+): Promise<void> {
+  const path = `confirmations/${token}`;
+  const cleanRating = Math.min(5, Math.max(1, Math.round(rating)));
+  try {
+    await updateDoc(doc(db, 'confirmations', token), {
+      rating: cleanRating,
+      reviewText: clampStr(reviewText, 400),
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export interface ConfirmationResponseEvent {
   token: string;
   orderId: string;
@@ -571,9 +730,20 @@ export interface ConfirmationResponseEvent {
   status: 'confirmed' | 'cancelled';
 }
 
+export interface CustomerReviewRecord {
+  token: string;
+  orderId: string;
+  orderNumber: string;
+  customerFirstName: string;
+  rating: number;
+  reviewText: string;
+  reviewedAt: number;
+}
+
 export function subscribeOwnerConfirmations(
   uid: string,
-  onResponses: (responses: ConfirmationResponseEvent[]) => void
+  onResponses: (responses: ConfirmationResponseEvent[]) => void,
+  onReviews?: (reviews: CustomerReviewRecord[]) => void
 ): () => void {
   const q = query(
     collection(db, 'confirmations'),
@@ -584,6 +754,7 @@ export function subscribeOwnerConfirmations(
     q,
     (snap) => {
       const list: ConfirmationResponseEvent[] = [];
+      const reviews: CustomerReviewRecord[] = [];
       snap.docs.forEach((docSnap) => {
         const d = docSnap.data();
         if (d.status === 'confirmed' || d.status === 'cancelled') {
@@ -594,8 +765,22 @@ export function subscribeOwnerConfirmations(
             status: d.status,
           });
         }
+        if (typeof d.rating === 'number' && d.rating >= 1 && d.rating <= 5) {
+          reviews.push({
+            token: docSnap.id,
+            orderId: String(d.orderId || ''),
+            orderNumber: String(d.orderNumber || ''),
+            customerFirstName: String(d.customerFirstName || 'Customer'),
+            rating: d.rating,
+            reviewText: typeof d.reviewText === 'string' ? d.reviewText : '',
+            reviewedAt:
+              d.reviewedAt instanceof Timestamp ? d.reviewedAt.toMillis() : Date.now(),
+          });
+        }
       });
+      reviews.sort((a, b) => b.reviewedAt - a.reviewedAt);
       onResponses(list);
+      onReviews?.(reviews);
     },
     (err) => {
       console.error('Confirmation sync listener error:', err);
@@ -660,6 +845,12 @@ export async function ensureStoreHook(
     const shopLogoUrl = getSafeHttpsUrl(settings.shopLogoUrl).slice(0, 500);
     const shopTagline = clampStr(settings.shopTagline, 160);
     const deliveryEstimate = clampStr(settings.deliveryEstimate, 80);
+    const freeDeliveryThreshold = Math.min(
+      100000000,
+      Math.max(0, Number(settings.freeDeliveryThreshold) || 0)
+    );
+    const promoCodes = sanitizePromoCodes(settings.promoCodes);
+    const advancePaymentInstructions = clampStr(settings.advancePaymentInstructions, 500);
     const defaultDeliveryFee = Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0));
     const shopPhone = clampStr(settings.shopPhone, 32);
     const countryCode = (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92';
@@ -671,6 +862,9 @@ export async function ensureStoreHook(
       shopLogoUrl,
       shopTagline,
       deliveryEstimate,
+      freeDeliveryThreshold,
+      promoCodes,
+      advancePaymentInstructions,
       currency: settings.currency,
       defaultDeliveryFee,
       shopPhone,
@@ -726,6 +920,12 @@ export async function regenerateStoreHook(
   const shopLogoUrl = getSafeHttpsUrl(settings.shopLogoUrl).slice(0, 500);
   const shopTagline = clampStr(settings.shopTagline, 160);
   const deliveryEstimate = clampStr(settings.deliveryEstimate, 80);
+  const freeDeliveryThreshold = Math.min(
+    100000000,
+    Math.max(0, Number(settings.freeDeliveryThreshold) || 0)
+  );
+  const promoCodes = sanitizePromoCodes(settings.promoCodes);
+  const advancePaymentInstructions = clampStr(settings.advancePaymentInstructions, 500);
   const defaultDeliveryFee = Math.min(1000000, Math.max(0, Number(settings.defaultDeliveryFee) || 0));
   const shopPhone = clampStr(settings.shopPhone, 32);
   const countryCode = (settings.countryCode || '92').replace(/\D/g, '').slice(0, 5) || '92';
@@ -738,6 +938,9 @@ export async function regenerateStoreHook(
       shopLogoUrl,
       shopTagline,
       deliveryEstimate,
+      freeDeliveryThreshold,
+      promoCodes,
+      advancePaymentInstructions,
       currency: settings.currency,
       defaultDeliveryFee,
       shopPhone,
@@ -763,6 +966,9 @@ export async function regenerateStoreHook(
       shopLogoUrl,
       shopTagline,
       deliveryEstimate,
+      freeDeliveryThreshold,
+      promoCodes,
+      advancePaymentInstructions,
       currency: settings.currency,
       defaultDeliveryFee,
       shopPhone,
@@ -802,6 +1008,13 @@ export async function fetchPublicStoreHook(hookKey: string): Promise<StoreHookDo
       shopLogoUrl: typeof d.shopLogoUrl === 'string' ? getSafeHttpsUrl(d.shopLogoUrl) : '',
       shopTagline: typeof d.shopTagline === 'string' ? d.shopTagline : '',
       deliveryEstimate: typeof d.deliveryEstimate === 'string' ? d.deliveryEstimate : '',
+      freeDeliveryThreshold:
+        typeof d.freeDeliveryThreshold === 'number' && d.freeDeliveryThreshold >= 0
+          ? d.freeDeliveryThreshold
+          : 0,
+      promoCodes: sanitizePromoCodes(d.promoCodes as PromoCode[] | undefined),
+      advancePaymentInstructions:
+        typeof d.advancePaymentInstructions === 'string' ? d.advancePaymentInstructions : '',
       currency: (d.currency as CurrencyCode) || 'PKR',
       defaultDeliveryFee: Number(d.defaultDeliveryFee) || 0,
       shopPhone: typeof d.shopPhone === 'string' ? d.shopPhone : '',
@@ -820,6 +1033,9 @@ export interface PublicOrderSubmission {
   city: string;
   address: string;
   items: OrderItem[];
+  deliveryFee?: number;
+  discount?: number;
+  promoCode?: string;
   paymentMethod: PaymentMethod;
   notes: string;
 }
@@ -836,7 +1052,7 @@ export async function submitPublicOrderForm(
   const path = `incomingOrders/${orderKey}`;
 
   try {
-    await setDoc(doc(db, 'incomingOrders', orderKey), {
+    const payload: Record<string, unknown> = {
       hookKey: hook.hookKey,
       ownerId: hook.ownerId,
       orderNumber,
@@ -845,14 +1061,21 @@ export async function submitPublicOrderForm(
       city: clampStr(input.city, 80),
       address: clampStr(input.address, 500),
       items: sanitizeItems(input.items),
-      deliveryFee: Math.min(1000000, Math.max(0, Number(hook.defaultDeliveryFee) || 0)),
-      discount: 0,
+      deliveryFee: Math.min(
+        1000000,
+        Math.max(0, Number(input.deliveryFee ?? hook.defaultDeliveryFee) || 0)
+      ),
+      discount: Math.min(100000000, Math.max(0, Number(input.discount) || 0)),
       paymentMethod: input.paymentMethod,
       notes: clampStr(input.notes, 1000),
       source: 'form' as IncomingOrderSource,
       status: 'new',
       createdAt: serverTimestamp(),
-    });
+    };
+    if (input.promoCode) {
+      payload.promoCode = clampStr(input.promoCode, 24);
+    }
+    await setDoc(doc(db, 'incomingOrders', orderKey), payload);
     return orderNumber;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
@@ -887,6 +1110,7 @@ export function subscribeIncomingOrders(
           items: Array.isArray(d.items) ? d.items : [],
           deliveryFee: Number(d.deliveryFee) || 0,
           discount: Number(d.discount) || 0,
+          promoCode: typeof d.promoCode === 'string' ? d.promoCode : undefined,
           paymentMethod: (d.paymentMethod as PaymentMethod) || 'COD',
           notes: String(d.notes || ''),
           source: (d.source as IncomingOrderSource) || 'website',

@@ -16,6 +16,8 @@ export function ProductsView({ settings, onSaveProducts, notify }: ProductsViewP
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
+  const [category, setCategory] = useState('');
+  const [stock, setStock] = useState('');
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [available, setAvailable] = useState(true);
@@ -25,6 +27,8 @@ export function ProductsView({ settings, onSaveProducts, notify }: ProductsViewP
     setEditingId(null);
     setName('');
     setPrice('');
+    setCategory('');
+    setStock('');
     setDescription('');
     setImageUrl('');
     setAvailable(true);
@@ -34,6 +38,8 @@ export function ProductsView({ settings, onSaveProducts, notify }: ProductsViewP
     setEditingId(p.id);
     setName(p.name);
     setPrice(p.price > 0 ? String(p.price) : '');
+    setCategory(p.category || '');
+    setStock(typeof p.stock === 'number' ? String(p.stock) : '');
     setDescription(p.description || '');
     setImageUrl(p.imageUrl || '');
     setAvailable(p.available);
@@ -57,10 +63,15 @@ export function ProductsView({ settings, onSaveProducts, notify }: ProductsViewP
       return;
     }
 
+    const parsedStock =
+      stock.trim() === '' ? undefined : Math.max(0, Math.min(100000, Math.floor(Number(stock) || 0)));
+
     const entry: CatalogProduct = {
       id: editingId || `prd_${Date.now().toString(36)}`,
       name: trimmedName,
       price: Math.max(0, Number(price) || 0),
+      category: category.trim().slice(0, 60) || undefined,
+      stock: parsedStock,
       description: description.trim().slice(0, 200) || undefined,
       imageUrl: safeImg || undefined,
       available,
@@ -159,6 +170,38 @@ export function ProductsView({ settings, onSaveProducts, notify }: ProductsViewP
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="space-y-1">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              Category (Optional)
+            </span>
+            <input
+              type="text"
+              maxLength={60}
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              placeholder="e.g. Hoodies, Skincare, Shoes"
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              Stock Quantity (Leave blank for unlimited)
+            </span>
+            <input
+              type="number"
+              min="0"
+              max="100000"
+              step="1"
+              value={stock}
+              onChange={(e) => setStock(e.target.value)}
+              placeholder="Unlimited (or 0 = Out of Stock)"
+              className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
+            />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
               Short Description / Variants (Optional)
             </span>
             <input
@@ -245,7 +288,7 @@ export function ProductsView({ settings, onSaveProducts, notify }: ProductsViewP
                 )}
 
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                       {p.name}
                     </h3>
@@ -254,10 +297,22 @@ export function ProductsView({ settings, onSaveProducts, notify }: ProductsViewP
                         Hidden
                       </span>
                     )}
+                    {typeof p.stock === 'number' && p.stock === 0 && (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-400">
+                        Out of Stock
+                      </span>
+                    )}
+                    {typeof p.stock === 'number' && p.stock > 0 && (
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 font-mono">
+                        {p.stock} left
+                      </span>
+                    )}
                   </div>
-                  {p.description && (
+                  {(p.category || p.description) && (
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                      {p.description}
+                      {p.category ? `${p.category}` : ''}
+                      {p.category && p.description ? ' · ' : ''}
+                      {p.description || ''}
                     </p>
                   )}
                   <p className="text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums">

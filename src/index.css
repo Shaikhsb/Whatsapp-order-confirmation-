@@ -69,15 +69,33 @@ h1, h2, h3, .font-display {
     visibility: visible;
   }
   #printable-slip {
-    position: fixed;
+    position: absolute;
     left: 0;
     top: 0;
     width: 100%;
     background: #ffffff !important;
     color: #000000 !important;
-    padding: 20px;
+    padding: 0;
     box-shadow: none !important;
     border: none !important;
+  }
+  .slip-card {
+    page-break-after: always;
+    break-after: page;
+    box-shadow: none !important;
+    border-color: #000000 !important;
+  }
+  .slip-card:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  .slip-thermal {
+    width: 4in !important;
+    max-width: 4in !important;
+    min-height: 5.6in;
+    padding: 0.25in !important;
+    margin: 0 auto !important;
+    border: 1px solid #000000 !important;
   }
 }
 

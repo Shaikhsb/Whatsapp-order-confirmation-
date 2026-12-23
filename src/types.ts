@@ -1,4 +1,12 @@
-export type NavView = 'orders' | 'products' | 'parser' | 'templates' | 'connect' | 'settings';
+export type NavView =
+  | 'orders'
+  | 'reports'
+  | 'customers'
+  | 'products'
+  | 'parser'
+  | 'templates'
+  | 'connect'
+  | 'settings';
 
 export type UiLang = 'en' | 'ur';
 export type MsgLang = 'roman' | 'english' | 'urdu' | 'arabic' | 'hindi' | 'spanish';
@@ -36,10 +44,21 @@ export interface CatalogProduct {
   id: string;
   name: string;
   price: number;
+  category?: string;
+  stock?: number;
   imageUrl?: string;
   description?: string;
   available: boolean;
 }
+
+export interface PromoCode {
+  code: string;
+  type: 'percent' | 'fixed';
+  value: number;
+  active: boolean;
+}
+
+export type StatusHistoryMap = Partial<Record<OrderStatus, number>>;
 
 export interface Order {
   id: string;
@@ -51,9 +70,11 @@ export interface Order {
   items: OrderItem[];
   deliveryFee: number;
   discount: number;
+  promoCode?: string;
   paymentMethod: PaymentMethod;
   paymentStatus: 'Unpaid' | 'Paid';
   status: OrderStatus;
+  statusHistory?: StatusHistoryMap;
   courier: string;
   trackingNumber: string;
   notes: string;
@@ -80,6 +101,10 @@ export interface OrderConfirmationDoc {
   courier?: string;
   trackingNumber?: string;
   fulfillmentStatus?: OrderStatus;
+  statusHistory?: StatusHistoryMap;
+  rating?: number;
+  reviewText?: string;
+  reviewedAt?: number;
   status: ConfirmationStatus;
 }
 
@@ -99,6 +124,9 @@ export interface ShopSettings {
   shopLogoUrl?: string;
   shopTagline?: string;
   deliveryEstimate?: string;
+  freeDeliveryThreshold?: number;
+  promoCodes?: PromoCode[];
+  advancePaymentInstructions?: string;
   countryCode: string; // e.g. "92"
   currency: CurrencyCode;
   defaultDeliveryFee: number;
@@ -116,6 +144,9 @@ export interface StoreHookDoc {
   shopLogoUrl?: string;
   shopTagline?: string;
   deliveryEstimate?: string;
+  freeDeliveryThreshold?: number;
+  promoCodes?: PromoCode[];
+  advancePaymentInstructions?: string;
   currency: CurrencyCode;
   defaultDeliveryFee: number;
   shopPhone?: string;
@@ -138,6 +169,7 @@ export interface IncomingOrderRecord {
   items: OrderItem[];
   deliveryFee: number;
   discount: number;
+  promoCode?: string;
   paymentMethod: PaymentMethod;
   notes: string;
   source: IncomingOrderSource;

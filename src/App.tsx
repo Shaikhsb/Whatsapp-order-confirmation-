@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  BarChart3,
   ClipboardPaste,
   FileText,
   Link2,
@@ -13,6 +14,7 @@ import {
   Settings,
   ShoppingBag,
   Sun,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -48,6 +50,7 @@ import {
   syncOrderConfirmationStatus,
   updateCloudOrder,
   updateCloudOrderStatus,
+  type CustomerReviewRecord,
 } from './lib/firestoreStore';
 import { escapeCsvCell, playNewOrderSound } from './lib/regions';
 import { getTodayIso, t } from './lib/i18n';
@@ -65,6 +68,8 @@ import { CustomerConfirmView } from './components/CustomerConfirmView';
 import { PublicOrderForm } from './components/PublicOrderForm';
 import { IntegrationsView } from './components/IntegrationsView';
 import { ProductsView } from './components/ProductsView';
+import { AnalyticsView } from './components/AnalyticsView';
+import { CustomersView } from './components/CustomersView';
 
 const THEME_KEY = 'wa_order_theme';
 const SOUND_KEY = 'wa_order_sound';
@@ -190,7 +195,8 @@ export default function App() {
 
   const [waOrder, setWaOrder] = useState<Order | null>(null);
   const [waTemplate, setWaTemplate] = useState<TemplateKey>('confirmation');
-  const [slipOrder, setSlipOrder] = useState<Order | null>(null);
+  const [slipOrders, setSlipOrders] = useState<Order[]>([]);
+  const [reviews, setReviews] = useState<CustomerReviewRecord[]>([]);
 
   const [toast, setToast] = useState<string | null>(null);
   const [toastOrder, setToastOrder] = useState<Order | null>(null);
@@ -296,32 +302,43 @@ export default function App() {
     }
   }, [user, settings, orders, templates]);
 
-  // Live auto-confirmation sync: updates orders automatically when customer taps Confirm / Cancel
+  // Live auto-confirmation sync & customer review feed
   useEffect(() => {
     if (confirmToken || trackToken || orderHookKey || !authReady || !user) return;
-    const unsub = subscribeOwnerConfirmations(user.uid, (responses) => {
-      for (const resp of responses) {
-        const current = ordersRef.current.find((o) => o.id === resp.orderId);
-        if (!current) continue;
-        if (current.status !== 'pending' && current.status !== 'sent') continue;
-        const syncKey = `${resp.token}:${resp.status}`;
-        if (syncedConfirmKeysRef.current.has(syncKey)) continue;
-        syncedConfirmKeysRef.current.add(syncKey);
+    const unsub = subscribeOwnerConfirmations(
+      user.uid,
+      (responses) => {
+        for (const resp of responses) {
+          const current = ordersRef.current.find((o) => o.id === resp.orderId);
+          if (!current) continue;
+          if (current.status !== 'pending' && current.status !== 'sent') continue;
+          const syncKey = `${resp.token}:${resp.status}`;
+          if (syncedConfirmKeysRef.current.has(syncKey)) continue;
+          syncedConfirmKeysRef.current.add(syncKey);
 
-        setOrders((prev) =>
-          prev.map((o) => (o.id === resp.orderId ? { ...o, status: resp.status } : o))
-        );
-        setWaOrder((prev) =>
-          prev && prev.id === resp.orderId ? { ...prev, status: resp.status } : prev
-        );
-        void updateCloudOrderStatus(user.uid, resp.orderId, resp.status);
-        notify(
-          resp.status === 'confirmed'
-            ? `Order #${current.orderNumber} confirmed by customer.`
-            : `Order #${current.orderNumber} cancelled by customer.`
-        );
-      }
-    });
+          const nextHistory = { ...(current.statusHistory || {}), [resp.status]: Date.now() };
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.id === resp.orderId
+                ? { ...o, status: resp.status, statusHistory: nextHistory }
+                : o
+            )
+          );
+          setWaOrder((prev) =>
+            prev && prev.id === resp.orderId
+              ? { ...prev, status: resp.status, statusHistory: nextHistory }
+              : prev
+          );
+          void updateCloudOrderStatus(user.uid, resp.orderId, resp.status, nextHistory);
+          notify(
+            resp.status === 'confirmed'
+              ? `Order #${current.orderNumber} confirmed by customer.`
+              : `Order #${current.orderNumber} cancelled by customer.`
+          );
+        }
+      },
+      (loadedReviews) => setReviews(loadedReviews)
+    );
     return unsub;
   }, [confirmToken, trackToken, orderHookKey, authReady, user]);
 
@@ -354,9 +371,11 @@ export default function App() {
           items: inc.items.length > 0 ? inc.items : [{ id: 'it_1', name: 'Order Item', qty: 1, price: 0 }],
           deliveryFee: inc.deliveryFee,
           discount: inc.discount,
+          promoCode: inc.promoCode,
           paymentMethod: inc.paymentMethod,
           paymentStatus: inc.paymentMethod === 'Paid Online' ? 'Paid' : 'Unpaid',
           status: 'pending',
+          statusHistory: { pending: inc.createdAt || Date.now() },
           courier: '',
           trackingNumber: '',
           notes: inc.notes ? `${sourceTag} ${inc.notes}` : sourceTag,
@@ -441,17 +460,61 @@ export default function App() {
   const handleStatusChange = async (orderId: string, status: OrderStatus) => {
     if (!user) return;
     const target = orders.find((o) => o.id === orderId);
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status } : o)));
-    setWaOrder((prev) => (prev && prev.id === orderId ? { ...prev, status } : prev));
+    const nextHistory = { ...(target?.statusHistory || {}), [status]: Date.now() };
+    if (!nextHistory.pending && target?.createdAt) {
+      nextHistory.pending = target.createdAt;
+    }
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, status, statusHistory: nextHistory } : o))
+    );
+    setWaOrder((prev) =>
+      prev && prev.id === orderId ? { ...prev, status, statusHistory: nextHistory } : prev
+    );
     await Promise.all([
-      updateCloudOrderStatus(user.uid, orderId, status),
+      updateCloudOrderStatus(user.uid, orderId, status, nextHistory),
       syncOrderConfirmationStatus(
         target?.confirmToken,
         status,
         target?.courier,
-        target?.trackingNumber
+        target?.trackingNumber,
+        nextHistory
       ),
     ]);
+  };
+
+  const handleBulkStatusChange = async (orderIds: string[], status: OrderStatus) => {
+    if (!user || orderIds.length === 0) return;
+    const now = Date.now();
+    const idSet = new Set(orderIds);
+    const targets = orders.filter((o) => idSet.has(o.id));
+    setOrders((prev) =>
+      prev.map((o) =>
+        idSet.has(o.id)
+          ? {
+              ...o,
+              status,
+              statusHistory: { ...(o.statusHistory || {}), [status]: now },
+            }
+          : o
+      )
+    );
+    await Promise.all(
+      targets.flatMap((target) => {
+        const nextHistory = { ...(target.statusHistory || {}), [status]: now };
+        if (!nextHistory.pending && target.createdAt) nextHistory.pending = target.createdAt;
+        return [
+          updateCloudOrderStatus(user.uid, target.id, status, nextHistory),
+          syncOrderConfirmationStatus(
+            target.confirmToken,
+            status,
+            target.courier,
+            target.trackingNumber,
+            nextHistory
+          ),
+        ];
+      })
+    );
+    notify(`${targets.length} order${targets.length === 1 ? '' : 's'} marked ${status}.`);
   };
 
   const handleCopyTrackingLink = async (order: Order) => {
@@ -767,6 +830,8 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
 
   const navItems: { id: NavView; icon: typeof PackageCheck; en: string; ur: string }[] = [
     { id: 'orders', icon: PackageCheck, en: 'Orders', ur: 'Tamam Orders' },
+    { id: 'reports', icon: BarChart3, en: 'Reports', ur: 'Reports' },
+    { id: 'customers', icon: Users, en: 'Customers', ur: 'Customers' },
     { id: 'products', icon: ShoppingBag, en: 'Products', ur: 'Products' },
     { id: 'parser', icon: ClipboardPaste, en: 'Paste Order', ur: 'Paste Order' },
     { id: 'templates', icon: FileText, en: 'Templates', ur: 'Templates' },
@@ -917,6 +982,7 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
             <OrdersDashboard
               uiLang={uiLang}
               orders={orders}
+              reviews={reviews}
               settings={settings}
               soundEnabled={soundEnabled}
               onToggleSound={() => setSoundEnabled((s) => !s)}
@@ -933,15 +999,21 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
               }}
               onDeleteOrder={handleDeleteOrder}
               onStatusChange={handleStatusChange}
+              onBulkStatusChange={(ids, st) => void handleBulkStatusChange(ids, st)}
               onSendWhatsApp={(order, tpl) => {
                 setWaOrder(order);
                 setWaTemplate(tpl);
               }}
-              onPrintSlip={(order) => setSlipOrder(order)}
+              onPrintSlip={(order) => setSlipOrders([order])}
+              onPrintSlipsBulk={(list) => setSlipOrders(list)}
               onCopyTrackingLink={(order) => void handleCopyTrackingLink(order)}
               onLoadSamples={handleLoadSamples}
               onExportCsv={handleExportCsv}
             />
+          ) : view === 'reports' ? (
+            <AnalyticsView orders={orders} reviews={reviews} settings={settings} />
+          ) : view === 'customers' ? (
+            <CustomersView orders={orders} settings={settings} />
           ) : view === 'products' ? (
             <ProductsView
               settings={settings}
@@ -1024,12 +1096,12 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
         />
       )}
 
-      {slipOrder && (
+      {slipOrders.length > 0 && (
         <SlipModal
           uiLang={uiLang}
-          order={slipOrder}
+          orders={slipOrders}
           settings={settings}
-          onClose={() => setSlipOrder(null)}
+          onClose={() => setSlipOrders([])}
         />
       )}
 

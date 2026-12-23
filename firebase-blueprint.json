@@ -11,6 +11,12 @@
         "shopLogoUrl": { "type": "string", "maxLength": 500, "pattern": "^(https://.*)?$" },
         "shopTagline": { "type": "string", "maxLength": 160 },
         "deliveryEstimate": { "type": "string", "maxLength": 80 },
+        "freeDeliveryThreshold": { "type": "number" },
+        "promoCodes": {
+          "type": "array",
+          "description": "Bounded list of up to 10 promo codes for the public order form."
+        },
+        "advancePaymentInstructions": { "type": "string", "maxLength": 500 },
         "countryCode": { "type": "string", "maxLength": 6, "pattern": "^[0-9]{1,5}$" },
         "currency": {
           "type": "string",
@@ -62,6 +68,7 @@
         },
         "deliveryFee": { "type": "number" },
         "discount": { "type": "number" },
+        "promoCode": { "type": "string", "maxLength": 24 },
         "paymentMethod": {
           "type": "string",
           "enum": ["COD", "Bank Transfer", "EasyPaisa / JazzCash", "Paid Online"]
@@ -81,6 +88,10 @@
             "delivered",
             "cancelled"
           ]
+        },
+        "statusHistory": {
+          "type": "object",
+          "description": "Bounded map of order status keys to epoch millisecond timestamps."
         },
         "courier": { "type": "string", "maxLength": 60 },
         "trackingNumber": { "type": "string", "maxLength": 80 },
@@ -142,7 +153,7 @@
     },
     "OrderConfirmation": {
       "title": "OrderConfirmation",
-      "description": "Sanitized, unguessable token-gated summary allowing a customer to confirm, cancel, or track one order without exposing phone, full address, or other orders.",
+      "description": "Sanitized, unguessable token-gated summary allowing a customer to confirm, cancel, track, or rate one order without exposing phone, full address, or other orders.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128 },
@@ -173,6 +184,13 @@
             "cancelled"
           ]
         },
+        "statusHistory": {
+          "type": "object",
+          "description": "Bounded map of order status keys to epoch millisecond timestamps."
+        },
+        "rating": { "type": "number", "description": "Optional post-delivery star rating (1 to 5)." },
+        "reviewText": { "type": "string", "maxLength": 400 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
         "status": {
           "type": "string",
           "enum": ["pending", "confirmed", "cancelled"]
@@ -217,6 +235,12 @@
         "shopLogoUrl": { "type": "string", "maxLength": 500, "pattern": "^(https://.*)?$" },
         "shopTagline": { "type": "string", "maxLength": 160 },
         "deliveryEstimate": { "type": "string", "maxLength": 80 },
+        "freeDeliveryThreshold": { "type": "number" },
+        "promoCodes": {
+          "type": "array",
+          "description": "Bounded list of up to 10 active/inactive promo codes."
+        },
+        "advancePaymentInstructions": { "type": "string", "maxLength": 500 },
         "currency": {
           "type": "string",
           "enum": ["PKR", "INR", "USD", "AED", "SAR", "GBP", "EUR"]
@@ -260,6 +284,7 @@
         },
         "deliveryFee": { "type": "number" },
         "discount": { "type": "number" },
+        "promoCode": { "type": "string", "maxLength": 24 },
         "paymentMethod": {
           "type": "string",
           "enum": ["COD", "Bank Transfer", "EasyPaisa / JazzCash", "Paid Online"]
