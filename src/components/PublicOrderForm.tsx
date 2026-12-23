@@ -784,6 +784,17 @@ export function PublicOrderForm({ hookKey }: PublicOrderFormProps) {
           </form>
         )}
       </div>
+      <p className="mt-4 text-center text-[11px] text-slate-400 dark:text-slate-500">
+        Powered by{' '}
+        <a
+          href="https://whatsapp-order-confirmation.vercel.app/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-slate-500 dark:text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 underline-offset-2 hover:underline"
+        >
+          WhatsApp Order Confirmation
+        </a>
+      </p>
     </div>
   );
 }
