@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   BarChart3,
@@ -56,20 +56,53 @@ import { escapeCsvCell, playNewOrderSound } from './lib/regions';
 import { getTodayIso, t } from './lib/i18n';
 import type { ParsedOrderDraft } from './lib/parser';
 import { OrdersDashboard } from './components/OrdersDashboard';
-import { WhatsAppDrawer } from './components/WhatsAppDrawer';
-import { OrderModal } from './components/OrderModal';
-import { SlipModal } from './components/SlipModal';
-import { PasteParser } from './components/PasteParser';
-import { TemplatesView } from './components/TemplatesView';
-import { SettingsView } from './components/SettingsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { CustomerConfirmView } from './components/CustomerConfirmView';
-import { PublicOrderForm } from './components/PublicOrderForm';
-import { IntegrationsView } from './components/IntegrationsView';
-import { ProductsView } from './components/ProductsView';
-import { AnalyticsView } from './components/AnalyticsView';
-import { CustomersView } from './components/CustomersView';
+
+const WhatsAppDrawer = lazy(() =>
+  import('./components/WhatsAppDrawer').then((m) => ({ default: m.WhatsAppDrawer }))
+);
+const OrderModal = lazy(() =>
+  import('./components/OrderModal').then((m) => ({ default: m.OrderModal }))
+);
+const SlipModal = lazy(() =>
+  import('./components/SlipModal').then((m) => ({ default: m.SlipModal }))
+);
+const PasteParser = lazy(() =>
+  import('./components/PasteParser').then((m) => ({ default: m.PasteParser }))
+);
+const TemplatesView = lazy(() =>
+  import('./components/TemplatesView').then((m) => ({ default: m.TemplatesView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const CustomerConfirmView = lazy(() =>
+  import('./components/CustomerConfirmView').then((m) => ({ default: m.CustomerConfirmView }))
+);
+const PublicOrderForm = lazy(() =>
+  import('./components/PublicOrderForm').then((m) => ({ default: m.PublicOrderForm }))
+);
+const IntegrationsView = lazy(() =>
+  import('./components/IntegrationsView').then((m) => ({ default: m.IntegrationsView }))
+);
+const ProductsView = lazy(() =>
+  import('./components/ProductsView').then((m) => ({ default: m.ProductsView }))
+);
+const AnalyticsView = lazy(() =>
+  import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView }))
+);
+const CustomersView = lazy(() =>
+  import('./components/CustomersView').then((m) => ({ default: m.CustomersView }))
+);
+
+function ViewFallback() {
+  return (
+    <div className="py-16 flex items-center justify-center">
+      <div className="w-6 h-6 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
+    </div>
+  );
+}
 
 const THEME_KEY = 'wa_order_theme';
 const SOUND_KEY = 'wa_order_sound';
@@ -709,15 +742,27 @@ export default function App() {
   };
 
   if (confirmToken) {
-    return <CustomerConfirmView token={confirmToken} mode="confirm" />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#F6F8F7] dark:bg-[#0B0F14]" />}>
+        <CustomerConfirmView token={confirmToken} mode="confirm" />
+      </Suspense>
+    );
   }
 
   if (trackToken) {
-    return <CustomerConfirmView token={trackToken} mode="track" />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#F6F8F7] dark:bg-[#0B0F14]" />}>
+        <CustomerConfirmView token={trackToken} mode="track" />
+      </Suspense>
+    );
   }
 
   if (orderHookKey) {
-    return <PublicOrderForm hookKey={orderHookKey} />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#F6F8F7] dark:bg-[#0B0F14]" />}>
+        <PublicOrderForm hookKey={orderHookKey} />
+      </Suspense>
+    );
   }
 
   // Sign-In Screen (only shown when signed out and not expecting a returning cached session)
@@ -1011,98 +1056,118 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
               onExportCsv={handleExportCsv}
             />
           ) : view === 'reports' ? (
-            <AnalyticsView orders={orders} reviews={reviews} settings={settings} />
+            <Suspense fallback={<ViewFallback />}>
+              <AnalyticsView orders={orders} reviews={reviews} settings={settings} />
+            </Suspense>
           ) : view === 'customers' ? (
-            <CustomersView orders={orders} settings={settings} />
+            <Suspense fallback={<ViewFallback />}>
+              <CustomersView orders={orders} settings={settings} />
+            </Suspense>
           ) : view === 'products' ? (
-            <ProductsView
-              settings={settings}
-              onSaveProducts={handleSaveProducts}
-              notify={notify}
-            />
+            <Suspense fallback={<ViewFallback />}>
+              <ProductsView
+                settings={settings}
+                onSaveProducts={handleSaveProducts}
+                notify={notify}
+              />
+            </Suspense>
           ) : view === 'parser' ? (
-            <PasteParser
-              uiLang={uiLang}
-              onUseDraft={(draft) => {
-                setEditingOrder(null);
-                setPrefillDraft(draft);
-                setOrderModalOpen(true);
-              }}
-            />
+            <Suspense fallback={<ViewFallback />}>
+              <PasteParser
+                uiLang={uiLang}
+                onUseDraft={(draft) => {
+                  setEditingOrder(null);
+                  setPrefillDraft(draft);
+                  setOrderModalOpen(true);
+                }}
+              />
+            </Suspense>
           ) : view === 'templates' ? (
-            <TemplatesView
-              uiLang={uiLang}
-              templates={templates}
-              settings={settings}
-              onSaveTemplate={handleSaveTemplate}
-            />
+            <Suspense fallback={<ViewFallback />}>
+              <TemplatesView
+                uiLang={uiLang}
+                templates={templates}
+                settings={settings}
+                onSaveTemplate={handleSaveTemplate}
+              />
+            </Suspense>
           ) : view === 'connect' && user ? (
-            <IntegrationsView
-              uid={user.uid}
-              settings={settings}
-              onWebhookKeyChange={(newKey) =>
-                setSettings((prev) => ({ ...prev, webhookKey: newKey }))
-              }
-              notify={notify}
-            />
+            <Suspense fallback={<ViewFallback />}>
+              <IntegrationsView
+                uid={user.uid}
+                settings={settings}
+                onWebhookKeyChange={(newKey) =>
+                  setSettings((prev) => ({ ...prev, webhookKey: newKey }))
+                }
+                notify={notify}
+              />
+            </Suspense>
           ) : (
-            <SettingsView
-              uiLang={uiLang}
-              settings={settings}
-              userEmail={user?.email || null}
-              soundEnabled={soundEnabled}
-              onToggleSound={() => setSoundEnabled((s) => !s)}
-              onSaveSettings={handleSaveSettings}
-              onExportCsv={handleExportCsv}
-              onExportBackup={handleExportBackup}
-              onSignOut={() => {
-                clearCachedWorkspace(user?.uid);
-                void signOutUser();
-              }}
-            />
+            <Suspense fallback={<ViewFallback />}>
+              <SettingsView
+                uiLang={uiLang}
+                settings={settings}
+                userEmail={user?.email || null}
+                soundEnabled={soundEnabled}
+                onToggleSound={() => setSoundEnabled((s) => !s)}
+                onSaveSettings={handleSaveSettings}
+                onExportCsv={handleExportCsv}
+                onExportBackup={handleExportBackup}
+                onSignOut={() => {
+                  clearCachedWorkspace(user?.uid);
+                  void signOutUser();
+                }}
+              />
+            </Suspense>
           )}
         </main>
       </div>
 
       {/* Modals & Drawers */}
       {orderModalOpen && (
-        <OrderModal
-          uiLang={uiLang}
-          settings={settings}
-          editingOrder={editingOrder}
-          prefillDraft={prefillDraft}
-          onClose={() => {
-            setOrderModalOpen(false);
-            setEditingOrder(null);
-            setPrefillDraft(null);
-          }}
-          onSave={handleSaveOrder}
-        />
+        <Suspense fallback={null}>
+          <OrderModal
+            uiLang={uiLang}
+            settings={settings}
+            editingOrder={editingOrder}
+            prefillDraft={prefillDraft}
+            onClose={() => {
+              setOrderModalOpen(false);
+              setEditingOrder(null);
+              setPrefillDraft(null);
+            }}
+            onSave={handleSaveOrder}
+          />
+        </Suspense>
       )}
 
       {waOrder && user && (
-        <WhatsAppDrawer
-          uiLang={uiLang}
-          uid={user.uid}
-          order={waOrder}
-          initialTemplate={waTemplate}
-          templates={templates}
-          settings={settings}
-          onClose={() => setWaOrder(null)}
-          onStatusChange={handleStatusChange}
-          onMarkMessaged={handleMarkMessaged}
-          onConfirmTokenReady={handleConfirmTokenReady}
-          notify={notify}
-        />
+        <Suspense fallback={null}>
+          <WhatsAppDrawer
+            uiLang={uiLang}
+            uid={user.uid}
+            order={waOrder}
+            initialTemplate={waTemplate}
+            templates={templates}
+            settings={settings}
+            onClose={() => setWaOrder(null)}
+            onStatusChange={handleStatusChange}
+            onMarkMessaged={handleMarkMessaged}
+            onConfirmTokenReady={handleConfirmTokenReady}
+            notify={notify}
+          />
+        </Suspense>
       )}
 
       {slipOrders.length > 0 && (
-        <SlipModal
-          uiLang={uiLang}
-          orders={slipOrders}
-          settings={settings}
-          onClose={() => setSlipOrders([])}
-        />
+        <Suspense fallback={null}>
+          <SlipModal
+            uiLang={uiLang}
+            orders={slipOrders}
+            settings={settings}
+            onClose={() => setSlipOrders([])}
+          />
+        </Suspense>
       )}
 
       {/* Subtle Toast */}
