@@ -35,7 +35,7 @@ import {
   type TemplateStore,
 } from '../types';
 import { DEFAULT_TEMPLATES, formatCurrencyAmount } from './templates';
-import { getSafeHttpsUrl } from './regions';
+import { detectDefaultRegion, getSafeHttpsUrl } from './regions';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
 function clampStr(val: string | undefined, max: number): string {
@@ -122,7 +122,8 @@ export async function fetchUserShopConfig(uid: string): Promise<ShopSettings> {
   try {
     const snap = await getDoc(doc(db, 'users', uid));
     if (!snap.exists()) {
-      return DEFAULT_SETTINGS;
+      const detected = detectDefaultRegion();
+      return { ...DEFAULT_SETTINGS, ...detected };
     }
     const d = snap.data();
     return {

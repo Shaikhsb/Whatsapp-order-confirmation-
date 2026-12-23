@@ -614,15 +614,77 @@ export default function App() {
     if (!user) return;
     const today = getTodayIso();
     const baseSeq = settings.nextOrderSeq;
+    const isLowUnit =
+      settings.currency === 'USD' ||
+      settings.currency === 'GBP' ||
+      settings.currency === 'EUR';
+    const scale = isLowUnit ? 1 : settings.currency === 'AED' || settings.currency === 'SAR' ? 4 : settings.currency === 'INR' ? 85 : 280;
+
+    const samplesByRegion: Record<
+      string,
+      { names: [string, string, string]; phones: [string, string, string]; cities: [string, string, string]; addresses: [string, string, string]; couriers: [string, string] }
+    > = {
+      PKR: {
+        names: ['Ayesha Khan', 'Usman Siddiqui', 'Hina Malik'],
+        phones: ['0300-4521890', '0321-7782341', '0333-9012456'],
+        cities: ['Lahore', 'Karachi', 'Islamabad'],
+        addresses: ['House 14, Street 6, Gulberg III', 'Flat 3B, Block 5, Clifton', 'House 22, Street 11, Sector F-10/2'],
+        couriers: ['TCS', 'PostEx'],
+      },
+      INR: {
+        names: ['Priya Sharma', 'Rohan Verma', 'Ananya Patel'],
+        phones: ['98765 43210', '98201 55432', '99102 77890'],
+        cities: ['Mumbai', 'Bengaluru', 'Delhi'],
+        addresses: ['Flat 402, Sea View Residency, Bandra', 'No. 18, 4th Cross, Indiranagar', 'B-12, Green Park Extension'],
+        couriers: ['Delhivery', 'Blue Dart'],
+      },
+      AED: {
+        names: ['Fatima Al-Mansoor', 'Omar Hassan', 'Lina Khoury'],
+        phones: ['050 123 4567', '055 987 6543', '052 441 8890'],
+        cities: ['Dubai', 'Abu Dhabi', 'Sharjah'],
+        addresses: ['Building 4, Marina Walk', 'Villa 12, Al Mushrif', 'Flat 7B, Al Majaz 2'],
+        couriers: ['Aramex', 'DHL'],
+      },
+      SAR: {
+        names: ['Abdullah Al-Harbi', 'Noura Al-Qahtani', 'Khalid Mansour'],
+        phones: ['055 123 4567', '050 765 4321', '054 221 9087'],
+        cities: ['Riyadh', 'Jeddah', 'Dammam'],
+        addresses: ['District Al Olaya, Street 14', 'Al Rawdah, Building 22', 'Al Faisaliyah, Villa 9'],
+        couriers: ['SMSA', 'Aramex'],
+      },
+      GBP: {
+        names: ['Amelia Patel', 'Oliver Grant', 'Sophie Clarke'],
+        phones: ['07700 900123', '07700 900456', '07700 900789'],
+        cities: ['London', 'Manchester', 'Birmingham'],
+        addresses: ['221 Baker Street, Flat 2', '14 Deansgate Road, M3 4BG', '8 Colmore Row, B3 2BJ'],
+        couriers: ['Royal Mail', 'DPD'],
+      },
+      EUR: {
+        names: ['Sofia Martinez', 'Lukas Weber', 'Emma Laurent'],
+        phones: ['+34 612 345 678', '+49 151 23456789', '+33 6 12 34 56 78'],
+        cities: ['Madrid', 'Berlin', 'Paris'],
+        addresses: ['Calle Mayor 18, 28013', 'Friedrichstr. 42, 10117', '15 Rue de Rivoli, 75004'],
+        couriers: ['DHL', 'DPD'],
+      },
+      USD: {
+        names: ['Jordan Smith', 'Maya Rodriguez', 'Liam Chen'],
+        phones: ['+1 555 234 5678', '+1 555 876 5432', '+1 555 345 6789'],
+        cities: ['New York', 'Austin', 'Los Angeles'],
+        addresses: ['245 Mercer St, Apt 4B', '1100 Congress Ave, Ste 300', '842 Sunset Blvd, Unit 12'],
+        couriers: ['UPS', 'FedEx'],
+      },
+    };
+    const r = samplesByRegion[settings.currency] || samplesByRegion.USD;
+
     const samples: Order[] = [
       {
         id: `ord_sample_${Date.now()}_1`,
         orderNumber: `${settings.orderPrefix}${baseSeq}`,
-        customerName: 'Ayesha Khan',
-        phone: '0300-4521890',
-        city: 'Lahore',
-        address: 'House 14, Street 6, Gulberg III',
-        items: [{ id: 'it_s1', name: 'Embroidered Lawn Suit (M)', qty: 1, price: 3200 }],
+        customerName: r.names[0],
+        phone: r.phones[0],
+        city: r.cities[0],
+        address: r.addresses[0],
+        items: [{ id: 'it_s1', name: 'Classic Cotton Hoodie (M)', qty: 1, price: Math.round(45 * scale) }],
         deliveryFee: settings.defaultDeliveryFee,
         discount: 0,
         paymentMethod: 'COD',
@@ -637,18 +699,18 @@ export default function App() {
       {
         id: `ord_sample_${Date.now()}_2`,
         orderNumber: `${settings.orderPrefix}${baseSeq + 1}`,
-        customerName: 'Usman Siddiqui',
-        phone: '0321-7782341',
-        city: 'Karachi',
-        address: 'Flat 3B, Block 5, Clifton',
-        items: [{ id: 'it_s2', name: 'Leather Crossbody Bag', qty: 2, price: 2100 }],
+        customerName: r.names[1],
+        phone: r.phones[1],
+        city: r.cities[1],
+        address: r.addresses[1],
+        items: [{ id: 'it_s2', name: 'Leather Crossbody Bag', qty: 2, price: Math.round(35 * scale) }],
         deliveryFee: settings.defaultDeliveryFee,
-        discount: 200,
+        discount: Math.round(5 * scale),
         paymentMethod: 'COD',
         paymentStatus: 'Unpaid',
         status: 'confirmed',
-        courier: 'TCS',
-        trackingNumber: '7741298012',
+        courier: r.couriers[0],
+        trackingNumber: 'TRK-77412980',
         notes: '',
         date: today,
         createdAt: Date.now() - 7200000,
@@ -656,18 +718,18 @@ export default function App() {
       {
         id: `ord_sample_${Date.now()}_3`,
         orderNumber: `${settings.orderPrefix}${baseSeq + 2}`,
-        customerName: 'Hina Malik',
-        phone: '0333-9012456',
-        city: 'Islamabad',
-        address: 'House 22, Street 11, Sector F-10/2',
-        items: [{ id: 'it_s3', name: 'Cotton Co-ord Set (S)', qty: 1, price: 2850 }],
+        customerName: r.names[2],
+        phone: r.phones[2],
+        city: r.cities[2],
+        address: r.addresses[2],
+        items: [{ id: 'it_s3', name: 'Everyday Canvas Tote', qty: 1, price: Math.round(29 * scale) }],
         deliveryFee: 0,
         discount: 0,
-        paymentMethod: 'EasyPaisa / JazzCash',
+        paymentMethod: 'Paid Online',
         paymentStatus: 'Paid',
         status: 'dispatched',
-        courier: 'PostEx',
-        trackingNumber: 'PX-8840213',
+        courier: r.couriers[1],
+        trackingNumber: 'PKG-8840213',
         notes: 'Gift wrap requested',
         date: today,
         createdAt: Date.now() - 10800000,
@@ -785,74 +847,181 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 flex items-center justify-center p-6">
-          <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
+        <main className="flex-1 w-full max-w-5xl mx-auto px-6 py-12 sm:py-16 space-y-16">
+          {/* Hero */}
+          <section className="grid grid-cols-1 md:grid-cols-12 gap-10 items-center">
             <div className="md:col-span-7 space-y-5">
               <div className="w-11 h-11 rounded-xl bg-emerald-700 text-white flex items-center justify-center">
                 <MessageCircle className="w-5 h-5" />
               </div>
               <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 text-balance leading-tight">
-                {t(
-                  uiLang,
-                  'Confirm COD orders on WhatsApp in one tap.',
-                  'Har order ko ek click mein WhatsApp par confirm karain.'
-                )}
+                Confirm COD &amp; online orders on WhatsApp in one tap.
               </h1>
               <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed max-w-xl">
-                {t(
-                  uiLang,
-                  'Built for daily online sellers and home businesses. Paste raw customer DMs, keep every order synced safely to the cloud, send English WhatsApp updates, and print QR-coded COD slips.',
-                  'Online sellers aur dukandaaron ke liye rozana ka asaan tool. Customer ka message paste karain, orders cloud mein mehfooz rakhain, Roman Urdu/English/Urdu templates bhein aur slip print karain.'
-                )}
+                Built for online sellers worldwide. Paste customer DMs or connect your store, send multilingual WhatsApp confirmations with live tracking links, collect customer reviews, and print 4×6 thermal shipping labels — free.
               </p>
 
               <div className="pt-2 space-y-3">
                 <button
+                  type="button"
                   onClick={handleSignIn}
                   disabled={signingIn}
-                  className="inline-flex items-center justify-center gap-3 px-6 py-3 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-3 px-6 py-3 text-sm font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors disabled:opacity-60 cursor-pointer"
                 >
-                  <span>
-                    {signingIn
-                      ? t(uiLang, 'Signing in...', 'Login ho raha hai...')
-                      : t(uiLang, 'Continue with Google', 'Google se Login Karain')}
-                  </span>
+                  <span>{signingIn ? 'Signing in...' : 'Continue with Google — Free'}</span>
                 </button>
                 {authError && (
                   <p className="text-xs text-red-700 dark:text-red-400">{authError}</p>
                 )}
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {t(
-                    uiLang,
-                    'Your orders and customer numbers remain strictly private to your account.',
-                    'Aapke orders aur customer numbers sirf aapke account mein mehfooz rehte hain.'
-                  )}
+                  Your orders and customer numbers remain strictly private to your account.
                 </p>
               </div>
             </div>
 
             <div className="md:col-span-5 bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                {t(uiLang, 'Sample WhatsApp Confirmation', 'WhatsApp Confirmation Preview')}
+                Sample WhatsApp Confirmation
               </p>
               <div className="p-4 rounded-xl bg-[#ECFDF5] dark:bg-[#0D1E18] border border-emerald-200 dark:border-emerald-900/60 text-xs leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-wrap">
-                {`Hello Ayesha Khan,
+                {`Hello Jordan Smith,
 Thank you for ordering from *My Online Store*!
 
 *Order Summary (#ORD-1001)*
-• 1× Embroidered Lawn Suit — Rs 3,200
+• 1× Classic Cotton Hoodie (M) — $49
 
-Subtotal: Rs 3,200
-Delivery: Rs 250
-*Total (COD): Rs 3,450*
+Subtotal: $49
+Delivery: $5
+*Total (COD): $54*
 
 *Shipping Address:*
-House 14, Gulberg III, Lahore
+245 Mercer St, Apt 4B, New York
 
 Please reply *YES* to confirm your order and address so we can dispatch your parcel right away. Thank you!`}
               </div>
             </div>
-          </div>
+          </section>
+
+          {/* Global Support Strip */}
+          <section className="grid grid-cols-2 sm:grid-cols-4 bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
+            <div className="p-5">
+              <p className="text-xl font-semibold font-mono text-slate-900 dark:text-slate-100">
+                30+
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Countries &amp; dial codes supported
+              </p>
+            </div>
+            <div className="p-5">
+              <p className="text-xl font-semibold font-mono text-slate-900 dark:text-slate-100">
+                7
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Currencies (USD, EUR, GBP, AED, SAR, INR, PKR)
+              </p>
+            </div>
+            <div className="p-5">
+              <p className="text-xl font-semibold font-mono text-slate-900 dark:text-slate-100">
+                6
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Message languages (EN, AR, HI, ES, UR)
+              </p>
+            </div>
+            <div className="p-5">
+              <p className="text-xl font-semibold font-mono text-slate-900 dark:text-slate-100">
+                30+
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Global courier tracking links
+              </p>
+            </div>
+          </section>
+
+          {/* How It Works */}
+          <section className="space-y-6">
+            <div className="space-y-1">
+              <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                How it works
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Start confirming orders and cutting fake COD returns in under 2 minutes.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {[
+                {
+                  step: '01',
+                  title: 'Add, paste, or receive orders',
+                  body: 'Create orders manually, paste raw Instagram/WhatsApp DMs, share your mini-store link, or connect Shopify & WooCommerce webhooks.',
+                },
+                {
+                  step: '02',
+                  title: 'Send 1-tap WhatsApp confirmations',
+                  body: 'Share localized confirmation messages in English, Arabic, Hindi, Spanish, or Urdu with an automatic live status tracking link.',
+                },
+                {
+                  step: '03',
+                  title: 'Pack, print 4×6 labels & track',
+                  body: 'Update statuses in bulk, save crisp PNG or printable 4×6 thermal shipping labels, and collect verified post-delivery star reviews.',
+                },
+              ].map((item) => (
+                <div
+                  key={item.step}
+                  className="bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-2"
+                >
+                  <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    {item.step}
+                  </span>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {item.title}
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    {item.body}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* FAQ (SEO-Friendly) */}
+          <section className="space-y-4">
+            <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              Frequently asked questions
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[
+                {
+                  q: 'Which countries and currencies work?',
+                  a: 'Sellers worldwide can use USD, EUR, GBP, AED, SAR, INR, or PKR with 30+ country dial codes and automatic region detection.',
+                },
+                {
+                  q: 'Can I print 4×6 thermal shipping labels?',
+                  a: 'Yes. Print single or batch 4×6 thermal labels directly, save them as high-resolution PNG images, or download printable HTML files.',
+                },
+                {
+                  q: 'Do customers see live order tracking?',
+                  a: 'Every order includes a private tracking link that updates in real time as you move from Confirmed to Packed, Dispatched, and Delivered.',
+                },
+                {
+                  q: 'Is my customer data private?',
+                  a: 'Yes. Your orders, phone numbers, and analytics are strictly isolated to your authenticated Google account.',
+                },
+              ].map((faq) => (
+                <div
+                  key={faq.q}
+                  className="bg-white dark:bg-[#111820] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-1.5"
+                >
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {faq.q}
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    {faq.a}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
         </main>
 
         <footer className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-center gap-4 text-xs text-slate-500 dark:text-slate-400">

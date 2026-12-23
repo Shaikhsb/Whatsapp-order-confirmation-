@@ -13,6 +13,7 @@ import {
   type UiLang,
 } from '../types';
 import { formatCurrencyAmount } from '../lib/templates';
+import { getRegionProfile } from '../lib/regions';
 import { getTodayIso, t } from '../lib/i18n';
 import type { ParsedOrderDraft } from '../lib/parser';
 
@@ -38,6 +39,7 @@ export function OrderModal({
   onSave,
 }: OrderModalProps) {
   const isNew = !editingOrder;
+  const region = getRegionProfile(settings.currency);
   const defaultOrderNum = `${settings.orderPrefix}${settings.nextOrderSeq}`;
 
   const [orderNumber, setOrderNumber] = useState(editingOrder?.orderNumber || defaultOrderNum);
@@ -230,7 +232,7 @@ export function OrderModal({
                     setCustomerName(e.target.value);
                     setError('');
                   }}
-                  placeholder={t(uiLang, 'e.g. Ayesha Khan', 'Maslan Ayesha Khan')}
+                  placeholder={region.namePlaceholder}
                   className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
                 />
               </label>
@@ -246,7 +248,7 @@ export function OrderModal({
                     setPhone(e.target.value);
                     setError('');
                   }}
-                  placeholder="0300-1234567"
+                  placeholder={region.phonePlaceholder}
                   className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
                 />
               </label>
@@ -259,7 +261,7 @@ export function OrderModal({
                   type="text"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  placeholder="Lahore / Karachi"
+                  placeholder={region.cityPlaceholder}
                   className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
                 />
               </label>
@@ -272,7 +274,7 @@ export function OrderModal({
                   type="text"
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
-                  placeholder={t(uiLang, 'House, street, block, area...', 'Makan, gali, block, ilaka...')}
+                  placeholder={region.addressPlaceholder}
                   className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
                 />
               </label>
@@ -371,10 +373,11 @@ export function OrderModal({
                 onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
                 className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100"
               >
-                <option value="COD">COD</option>
-                <option value="Bank Transfer">Bank Transfer</option>
-                <option value="EasyPaisa / JazzCash">EasyPaisa / JazzCash</option>
-                <option value="Paid Online">Paid Online</option>
+                {region.paymentOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="space-y-1.5">

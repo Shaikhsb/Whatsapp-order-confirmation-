@@ -9,12 +9,12 @@ interface PasteParserProps {
   onUseDraft: (draft: ParsedOrderDraft) => void;
 }
 
-const SAMPLE_MESSAGE = `Name: Bilal Tariq
-Phone: 0321-4567890
-City: Lahore
-Address: House 18, Street 6, Block C, Model Town
-Item: 2 Black Cotton Kurta (Large)
-Total: 4200`;
+const SAMPLE_MESSAGE = `Name: Jordan Smith
+Phone: +1 555 234 5678
+City: New York
+Address: 245 Mercer St, Apt 4B, NY 10012
+Item: 2 Classic Cotton Tee (Large)
+Total: 78`;
 
 export function PasteParser({ uiLang, onUseDraft }: PasteParserProps) {
   const [raw, setRaw] = useState('');
@@ -69,8 +69,8 @@ export function PasteParser({ uiLang, onUseDraft }: PasteParserProps) {
             rows={11}
             placeholder={t(
               uiLang,
-              'Paste message here...\n\nExample:\nName: Ali Raza\nPhone: 0300-1234567\nCity: Karachi\nAddress: Flat 4, Clifton Block 5\nItem: 1 Leather Wallet\nTotal: 1800',
-              'Customer ka message yahan paste karain...\n\nMisal:\nName: Ali Raza\nPhone: 0300-1234567\nCity: Karachi\nAddress: Flat 4, Clifton Block 5\nItem: 1 Leather Wallet\nTotal: 1800'
+              'Paste message here...\n\nExample:\nName: Jordan Smith\nPhone: +1 555 234 5678\nCity: New York\nAddress: 245 Mercer St, Apt 4B\nItem: 2 Cotton T-Shirt\nTotal: 78',
+              'Customer ka message yahan paste karain...\n\nMisal:\nName: Jordan Smith\nPhone: +1 555 234 5678\nCity: New York\nAddress: 245 Mercer St, Apt 4B\nItem: 2 Cotton T-Shirt\nTotal: 78'
             )}
             className="flex-1 w-full p-4 text-sm font-mono bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-y focus:border-emerald-600"
           />

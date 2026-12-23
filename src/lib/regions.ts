@@ -133,6 +133,38 @@ export function getSafeHttpsUrl(raw: string | undefined | null): string {
   }
 }
 
+export function detectDefaultRegion(): {
+  countryCode: string;
+  currency: CurrencyCode;
+  defaultDeliveryFee: number;
+  deliveryEstimate: string;
+} {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    if (tz === 'Asia/Karachi') {
+      return { countryCode: '92', currency: 'PKR', defaultDeliveryFee: 250, deliveryEstimate: '2–4 business days' };
+    }
+    if (tz === 'Asia/Kolkata' || tz === 'Asia/Calcutta') {
+      return { countryCode: '91', currency: 'INR', defaultDeliveryFee: 60, deliveryEstimate: '3–5 business days' };
+    }
+    if (tz === 'Asia/Dubai' || tz === 'Asia/Muscat') {
+      return { countryCode: tz === 'Asia/Muscat' ? '968' : '971', currency: 'AED', defaultDeliveryFee: 15, deliveryEstimate: '1–3 business days' };
+    }
+    if (tz === 'Asia/Riyadh') {
+      return { countryCode: '966', currency: 'SAR', defaultDeliveryFee: 20, deliveryEstimate: '2–4 business days' };
+    }
+    if (tz === 'Europe/London') {
+      return { countryCode: '44', currency: 'GBP', defaultDeliveryFee: 4, deliveryEstimate: '2–4 business days' };
+    }
+    if (tz.startsWith('Europe/')) {
+      return { countryCode: '34', currency: 'EUR', defaultDeliveryFee: 5, deliveryEstimate: '3–5 business days' };
+    }
+  } catch {
+    // Fallback to international USD defaults
+  }
+  return { countryCode: '1', currency: 'USD', defaultDeliveryFee: 5, deliveryEstimate: '3–6 business days' };
+}
+
 export function buildCourierTrackingUrl(courier: string, trackingNumber: string): string {
   const tr = trackingNumber.trim();
   if (!tr) return '';
@@ -142,8 +174,21 @@ export function buildCourierTrackingUrl(courier: string, trackingNumber: string)
   if (c.includes('dhl')) return `https://www.dhl.com/global-en/home/tracking.html?tracking-id=${q}`;
   if (c.includes('fedex')) return `https://www.fedex.com/fedextrack/?trknbr=${q}`;
   if (c.includes('ups')) return `https://www.ups.com/track?tracknum=${q}`;
+  if (c.includes('usps')) return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${q}`;
+  if (c.includes('dpd')) return `https://www.dpd.com/tracking?parcelNumber=${q}`;
+  if (c.includes('evri') || c.includes('hermes')) return `https://www.evri.com/track/parcel/${q}`;
+  if (c.includes('canada post')) return `https://www.canadapost-postescanada.ca/track-reperage/en#/search?searchFor=${q}`;
+  if (c.includes('australia post')) return `https://auspost.com.au/mypost/track/#/details/${q}`;
   if (c.includes('aramex')) return `https://www.aramex.com/track/results?ShipmentNumber=${q}`;
+  if (c.includes('naqel')) return `https://www.naqelexpress.com/en/sa/tracking/?waybill=${q}`;
   if (c.includes('royal')) return `https://www.royalmail.com/track-your-item#/tracking-results/${q}`;
+  if (c.includes('correos')) return `https://www.correos.es/es/es/herramientas/localizador/envios/detalle?tracking-number=${q}`;
+  if (c.includes('estafeta')) return `https://www.estafeta.com/herramientas/rastreo?wayBill=${q}`;
+  if (c.includes('shiprocket')) return `https://shiprocket.co/tracking/${q}`;
+  if (c.includes('ecom express')) return `https://ecomexpress.in/tracking/?awb_field=${q}`;
+  if (c.includes('j&t')) return `https://www.jtexpress.ph/trajectoryQuery?waybillNo=${q}`;
+  if (c.includes('ninja van')) return `https://www.ninjavan.co/en-sg/tracking?id=${q}`;
+  if (c.includes('lbc')) return `https://www.lbcexpress.com/track/?tracking_no=${q}`;
   if (c.includes('tcs')) return `https://www.tcsexpress.com/track/${q}`;
   if (c.includes('leopard')) return `https://www.leopardscourier.com/leopards-tracking?track_numbers=${q}`;
   if (c.includes('postex')) return `https://postex.pk/tracking?cn=${q}`;

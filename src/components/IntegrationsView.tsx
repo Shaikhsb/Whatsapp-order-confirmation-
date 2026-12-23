@@ -143,11 +143,11 @@ export function IntegrationsView({
         body: JSON.stringify({
           source: 'test',
           orderNumber: `WEB-${Math.floor(1000 + Math.random() * 9000)}`,
-          customerName: 'Sara Ahmed (Test)',
-          phone: '0300-1234567',
-          city: 'Lahore',
-          address: 'Test Street 1, Model Town',
-          items: [{ name: 'Demo Product (M)', qty: 1, price: 2500 }],
+          customerName: 'Maya Patel (Test)',
+          phone: '+1 555 234 5678',
+          city: 'Dubai',
+          address: 'Building 4, Marina Walk',
+          items: [{ name: 'Demo Product (M)', qty: 1, price: 49 }],
           paymentMethod: 'COD',
           notes: 'Test website order',
         }),
@@ -170,12 +170,12 @@ export function IntegrationsView({
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
     orderNumber: "1001",
-    customerName: "Ayesha Khan",
-    phone: "03001234567",
-    city: "Lahore",
-    address: "House 12, Gulberg III",
+    customerName: "Jordan Smith",
+    phone: "+15552345678",
+    city: "London",
+    address: "221 Baker Street, Flat 2",
     paymentMethod: "COD",
-    items: [{ name: "Lawn Suit", qty: 1, price: 3200 }]
+    items: [{ name: "Classic Hoodie (M)", qty: 1, price: 49 }]
   })
 });`;
 

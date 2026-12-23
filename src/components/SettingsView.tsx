@@ -407,7 +407,7 @@ export function SettingsView({
               maxLength={500}
               value={form.advancePaymentInstructions || ''}
               onChange={(e) => setForm({ ...form, advancePaymentInstructions: e.target.value })}
-              placeholder="e.g. JazzCash / EasyPaisa: 0300-1234567 (Account Title: Ali Traders)&#10;Please send screenshot on WhatsApp after transfer."
+              placeholder="e.g. Bank Name / IBAN, UPI ID, PayPal, or Mobile Wallet details&#10;Please send a payment screenshot on WhatsApp after transfer."
               className="w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 resize-none"
             />
           </label>
