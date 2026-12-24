@@ -6,6 +6,8 @@ import {
   signOut,
 } from 'firebase/auth';
 import {
+  doc,
+  getDocFromServer,
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
@@ -20,6 +22,7 @@ try {
   firestoreDb = initializeFirestore(
     app,
     {
+      experimentalAutoDetectLongPolling: true,
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
       }),
@@ -27,9 +30,34 @@ try {
     firebaseConfig.firestoreDatabaseId
   );
 } catch {
-  firestoreDb = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  try {
+    firestoreDb = initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    firestoreDb = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
 }
 export const db = firestoreDb;
+
+async function testConnection() {
+  if (typeof window === 'undefined' || !navigator.onLine) return;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes('the client is offline')
+    ) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+void testConnection();
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
