@@ -1025,8 +1025,29 @@ Please reply *YES* to confirm your order and address so we can dispatch your par
           </section>
         </main>
 
-        <footer className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-center gap-4 text-xs text-slate-500 dark:text-slate-400">
+        <footer className="px-6 py-5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
           <span>WhatsApp Order Confirmation</span>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/templates.html"
+            className="hover:text-emerald-700 dark:hover:text-emerald-400 underline-offset-2 hover:underline"
+          >
+            Free Templates
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/reduce-cod-returns.html"
+            className="hover:text-emerald-700 dark:hover:text-emerald-400 underline-offset-2 hover:underline"
+          >
+            Reduce Fake COD
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/shipping-label-guide.html"
+            className="hover:text-emerald-700 dark:hover:text-emerald-400 underline-offset-2 hover:underline"
+          >
+            4×6 Label Guide
+          </a>
           <span aria-hidden="true">·</span>
           <a
             href="/privacy.html"
